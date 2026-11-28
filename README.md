@@ -50,11 +50,11 @@ For [Nix](https://nixos.org/) users, this repository is a flake exposing a
 
 ### With `cargo`
 
-You can build `jj-mesh` from source with `cargo`, Rust's package manager (which you can install
-with [rustup](https://rust-lang.org/tools/install/)):
+You can build `jj-mesh` from [crates.io](https://crates.io/crates/jj-mesh) with `cargo`, Rust's
+package manager (which you can install with [rustup](https://rust-lang.org/tools/install/)):
 
 ```sh
-cargo install --git https://github.com/baptiste0928/jj-mesh.git --locked
+cargo install jj-mesh
 ```
 
 ## Usage

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `jj-mesh` is now published on [crates.io](https://crates.io/crates/jj-mesh).
 - `jj-mesh run-daemon --detach` runs the daemon in the background, for systems without a service
   manager.
 

@@ -3,8 +3,14 @@ name = "jj-mesh"
 version = "0.3.0"
 description = "Peer-to-peer synchronization daemon for jj repositories"
 repository = "https://github.com/baptiste0928/jj-mesh"
-edition = "2024"
+
+keywords = ["jj", "jujutsu", "vcs", "sync"]
+categories = ["command-line-utilities", "development-tools"]
+
 license = "ISC"
+rust-version = "1.98.0"
+edition = "2024"
+include = ["/src", "/build.rs", "/CHANGELOG.md", "/LICENSE"]
 
 [dependencies]
 anyhow = "1.0.105"
@@ -50,6 +56,9 @@ kqueue = "1.2.1"
 [features]
 test-util = []
 failpoints = ["fail/failpoints"]
+
+[build-dependencies]
+serde_json = "1.0.154"
 
 [dev-dependencies]
 fail = "0.5.1"
