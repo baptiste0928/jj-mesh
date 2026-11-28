@@ -559,6 +559,32 @@ impl MeshState {
         }
     }
 
+    /// Registers the bare repo of the mesh repo `id` at `path`, as server
+    /// mode does (see `daemon::bare`).
+    pub fn add_bare(&mut self, id: &RepoId, path: PathBuf) -> Result<()> {
+        ensure!(self.machine.server, "server mode is off");
+        self.add_clone(id.clone(), Repo { path, bare: true })
+    }
+
+    /// Moves the bare repo `id` registered at `from` to `path` (see
+    /// `daemon::bare`), unless its registration changed meanwhile.
+    pub fn move_bare(&mut self, id: &RepoId, from: &Path, path: PathBuf) -> Result<()> {
+        if self.repos.get(id)
+            != Some(&Repo {
+                path: from.to_owned(),
+                bare: true,
+            })
+        {
+            return Ok(());
+        }
+        if let Some(other) = self.repo_at(&path).filter(|other| *other != id) {
+            let name = self.repo_name(other).unwrap_or("?");
+            bail!("{} is already added as {name}", path.display());
+        }
+        self.repos.insert(id.clone(), Repo { path, bare: true });
+        Ok(())
+    }
+
     /// Writes the mesh record of `id`, outranking the copies the other
     /// machines hold.
     fn set_mesh_repo(&mut self, id: &RepoId, status: MeshRepoStatus) -> Result<()> {

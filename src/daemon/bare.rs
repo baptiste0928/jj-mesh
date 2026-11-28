@@ -9,16 +9,22 @@
 //! change, periodically, and on orphan announcements in server mode:
 //!
 //! ```text
-//! state change ────┐   ┌─► unregister the bare repos that are gone, and
-//! CHECK_INTERVAL ──┼─► │   those no workspace uses once server mode is off
-//! orphan announce ─┘   ├─► delete unregistered bare repos no workspace uses
-//!                      └─► server on: pull the mesh repos not held here
+//! state change ────┐   ┌─► align the registrations with the `<id>` dirs
+//! CHECK_INTERVAL ──┼─► ├─► delete the unused bare repos not registered
+//! orphan announce ─┘   └─► server on: pull the mesh repos not held here
 //! ```
 //!
-//! Bare repos are pulled into `<id>.tmp` and renamed to `<id>` once
-//! complete, so an `<id>` directory always holds a complete repo. Only
-//! directories named after repo ids in the bare repo directory are deleted,
-//! and only when no workspace uses them (see [`JjRepo::has_workspaces`]).
+//! A bare repo lives in an `<id>` directory, pulled into `<id>.tmp` first
+//! so that `<id>` always holds a complete repo. Registrations follow these
+//! directories by id, never by path: the bare repo directory may move or be
+//! briefly unmounted.
+//!
+//! Bare repos are the only repo data the daemon deletes on its own, so one
+//! is *used*, and kept, while its workspace store records any workspace,
+//! even a moved or deleted one (see [`JjRepo::has_workspaces`]). Only
+//! `--delete-files` drops these records; a bare repo kept by a stale one is
+//! left for the user to delete. Unused bare repos are unregistered once
+//! server mode is off, and deleted once unregistered.
 //!
 //! A repo registered with its own storage can move into a bare repo
 //! instead of being pulled again, its workspaces then using the bare repo
@@ -78,6 +84,14 @@ impl BareRepos {
             changed: Notify::new(),
             cleanup: Mutex::new(()),
         }
+    }
+
+    /// The canonical `<id>` directory of a bare repo, when it holds repo
+    /// storage and is not a symlink.
+    fn dir(&self, id: &RepoId) -> Option<PathBuf> {
+        let path = fs::canonicalize(&self.root).ok()?.join(id.to_string());
+        let is_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+        (is_dir(&path) && is_dir(&path.join(".jj").join("repo"))).then_some(path)
     }
 
     /// Notes a mesh state change; the task reconciles with it.
@@ -186,7 +200,7 @@ impl Task {
     async fn reconcile(&mut self) -> bool {
         {
             let _cleanup = self.bare.cleanup.lock().await;
-            self.drop_bare().await;
+            self.check_registered().await;
             if let Err(err) = self.sweep().await {
                 warn!("cannot clean up the bare repos: {err:#}");
             }
@@ -219,15 +233,25 @@ impl Task {
             .min()
     }
 
-    /// Unregisters the bare repos whose directory is gone, to pull them
-    /// again, and those no workspace uses once server mode is off.
-    async fn drop_bare(&self) {
+    /// Aligns the registrations with the `<id>` directories: registers
+    /// those found (in server mode, instead of pulling them), unregisters
+    /// the bare repos gone, and the unused ones once server mode is off.
+    async fn check_registered(&self) {
         let state = self.store.snapshot();
+        let server = state.machine.server;
+        let mut moved = Vec::new();
+        let mut found = Vec::new();
         let mut dropped = Vec::new();
         for (id, repo) in state.repos.iter().filter(|(_, repo)| repo.bare) {
+            if let Some(dir) = self.bare.dir(id)
+                && dir != repo.path
+            {
+                moved.push((id, &*repo.path, dir));
+                continue;
+            }
             let reason = if JjRepo::is_missing(&repo.path) {
                 "its directory is gone"
-            } else if !state.machine.server && !is_used(&repo.path).await {
+            } else if !server && !is_used(&repo.path).await {
                 "server mode is off"
             } else {
                 continue;
@@ -236,31 +260,47 @@ impl Task {
             info!(repo = %name, "dropping bare repo: {reason}");
             dropped.push(id);
         }
-        if dropped.is_empty() {
+        if server {
+            for (id, _) in state.clonable_repos() {
+                if let Some(dir) = self.bare.dir(id) {
+                    found.push((id, dir));
+                }
+            }
+        }
+        if moved.is_empty() && found.is_empty() && dropped.is_empty() {
             return;
         }
         if let Err(err) = self.store.update(|state| {
+            for (id, from, path) in moved {
+                info!(%id, "bare repo moved to {}", path.display());
+                if let Err(err) = state.move_bare(id, from, path) {
+                    warn!(%id, "cannot register the bare repo: {err:#}");
+                }
+            }
+            for (id, path) in found {
+                info!(%id, "bare repo found at {}", path.display());
+                if let Err(err) = state.add_bare(id, path) {
+                    warn!(%id, "cannot register the bare repo: {err:#}");
+                }
+            }
             for id in dropped {
                 state.drop_bare(id);
             }
             Ok(())
         }) {
-            warn!("cannot drop bare repos: {err:#}");
+            warn!("cannot update the bare repos: {err:#}");
         }
     }
 
-    /// Deletes the bare repos that are not registered and no workspace
-    /// uses, and the leftovers of interrupted pulls.
+    /// Deletes the unused bare repos not registered, and the leftovers of
+    /// interrupted pulls.
     async fn sweep(&self) -> Result<()> {
         let entries = match fs::read_dir(&self.bare.root) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(err) => return Err(err).context("cannot list the bare repos"),
         };
-        // Registered paths are canonical.
-        let root = fs::canonicalize(&self.bare.root).context("cannot resolve the bare repos")?;
         let state = self.store.snapshot();
-        let registered: BTreeSet<&Path> = state.repos.values().map(|repo| &*repo.path).collect();
         for entry in entries {
             let path = entry.context("cannot list the bare repos")?.path();
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -271,14 +311,17 @@ impl Task {
                 Some(id) => (id, true),
                 None => (name, false),
             };
-            if RepoId::try_from(id.to_owned()).is_err() {
+            let Ok(id) = RepoId::try_from(id.to_owned()) else {
                 continue;
-            }
-            if !partial
-                && (registered.contains(&*root.join(name))
-                    || !JjRepo::is_missing(&path) && is_used(&path).await)
-            {
-                continue;
+            };
+            if !partial {
+                if state.repos.get(&id).is_some_and(|repo| repo.bare) {
+                    continue;
+                }
+                if !JjRepo::is_missing(&path) && is_used(&path).await {
+                    debug!(%id, "keeping unregistered bare repo with workspaces");
+                    continue;
+                }
             }
             info!(%id, "deleting unused bare repo");
             if let Err(err) = remove(path).await {
@@ -302,6 +345,11 @@ impl Task {
         let Some((name, object_hash)) = state.mesh_repos.get(id).and_then(MeshRepo::present) else {
             return false;
         };
+        // The pull could not move into place.
+        if fs::symlink_metadata(self.bare.root.join(id.to_string())).is_ok() {
+            debug!(repo = %name, "not pulling the repo: its directory is taken");
+            return false;
+        }
         let target = self.hub.clone_sources(id, name).and_then(|sources| {
             let repo = Repo {
                 path: self.bare.root.join(id.to_string()),
@@ -361,16 +409,14 @@ impl Task {
 
         fs::rename(&partial, &repo.path)
             .with_context(|| format!("cannot move the repo to {}", repo.path.display()))?;
-        self.store.update(|state| {
-            ensure!(state.machine.server, "server mode is off");
-            state.add_clone(id.clone(), repo)
-        })?;
+        self.store
+            .update(|state| state.add_bare(id, repo.path.clone()))?;
         info!(repo = %name, ops = outcome.ops, objects = outcome.git_objects, "pulled bare repo");
         Ok(())
     }
 }
 
-/// Whether workspaces use the bare repo at `path`. One whose workspaces
+/// Whether the bare repo at `path` is used (see the module docs). One that
 /// cannot be read counts as used, so it is never deleted.
 async fn is_used(path: &Path) -> bool {
     let path = path.to_owned();

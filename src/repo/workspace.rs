@@ -5,8 +5,9 @@
 //! instead. jj records every workspace's root in the repo's workspace
 //! store, which stays on the machine (it is not part of the op log).
 //! Entries outlive deleted and forgotten workspaces, so a recorded root
-//! only counts while it still points back to the repo and the view still
-//! names the workspace it holds.
+//! only counts as a live workspace while it still points back to the repo
+//! and the view still names the workspace it holds;
+//! [`JjRepo::has_workspaces`] counts any entry instead.
 
 use std::{
     collections::BTreeSet,
@@ -21,6 +22,8 @@ use anyhow::{Context as _, Result, anyhow, ensure};
 use jj_lib::{
     config::{ConfigLayer, ConfigSource, StackedConfig},
     default_backend_factories::{default_backend_factories, default_working_copy_factory},
+    file_util::{self, normalize_path},
+    lock::FileLock,
     op_store::OperationId,
     protos,
     ref_name::{WorkspaceName, WorkspaceNameBuf},
@@ -147,8 +150,20 @@ impl Workspace {
     }
 
     /// Deletes the directories of `workspaces`, the main one (which may
-    /// contain the others) last.
+    /// contain the others) last, then forgets them in the workspace store
+    /// of each repo that outlives them (see `JjRepo::forget_workspaces`).
     pub fn delete_all(workspaces: &[Workspace]) -> Result<()> {
+        // Read from disk, not from the listing: moving a repo into a bare
+        // repo repoints its workspaces after they were listed.
+        let mut repos: Vec<JjRepo> = Vec::new();
+        for workspace in workspaces {
+            if let Ok(repo) = Workspace::at(&workspace.root).and_then(|ws| ws.repo())
+                && !repos.iter().any(|known| known.root() == repo.root())
+            {
+                repos.push(repo);
+            }
+        }
+
         let (main, others): (Vec<_>, Vec<_>) =
             workspaces.iter().partition(|workspace| workspace.is_main());
         for workspace in others.into_iter().chain(main) {
@@ -159,6 +174,16 @@ impl Workspace {
                 }
                 _ => {}
             }
+        }
+
+        let roots: Vec<&Path> = workspaces.iter().map(Workspace::root).collect();
+        for repo in repos.iter().filter(|repo| !JjRepo::is_missing(repo.root())) {
+            repo.forget_workspaces(&roots).with_context(|| {
+                format!(
+                    "deleted, but cannot update the workspace store of {}",
+                    repo.root().display()
+                )
+            })?;
         }
         Ok(())
     }
@@ -177,7 +202,7 @@ impl JjRepo {
     /// decide what jj-mesh deletes or moves.
     pub fn local_workspaces(&self) -> Result<Vec<Workspace>> {
         let mut found = Vec::new();
-        if self.root().join(".jj").join("working_copy").is_dir() {
+        if self.has_working_copy() {
             found.push(self.workspace()?);
         }
         let Some(index) = self.workspace_index()? else {
@@ -211,15 +236,55 @@ impl JjRepo {
         Self::at(root)?.local_workspaces()
     }
 
-    /// Whether a workspace on disk uses the repo (see
-    /// [`Self::local_workspaces`]).
+    /// Whether the main working copy exists or the workspace store records
+    /// any root, live or not (see `daemon::bare`).
     pub fn has_workspaces(&self) -> Result<bool> {
-        Ok(!self.local_workspaces()?.is_empty())
+        Ok(self.has_working_copy()
+            || (self.workspace_index()?).is_some_and(|index| !index.workspaces.is_empty()))
+    }
+
+    /// Whether the main workspace has a working copy: the repo is not bare.
+    fn has_working_copy(&self) -> bool {
+        self.root().join(".jj").join("working_copy").is_dir()
+    }
+
+    /// Drops the workspace store entries recording the workspace `roots`.
+    pub(super) fn forget_workspaces(&self, roots: &[&Path]) -> Result<()> {
+        self.update_workspace_index(|index, repo_dir| {
+            index.workspaces.retain(|entry| {
+                let root = normalize_path(&repo_dir.join(OsStr::from_bytes(&entry.path)));
+                !roots.contains(&root.as_path())
+            });
+        })
     }
 
     /// The path of the workspace store index.
     pub(super) fn workspace_index_path(&self) -> PathBuf {
         self.repo_dir().join("workspace_store").join("index")
+    }
+
+    /// Edits the workspace store index under jj's lock on it, given the
+    /// canonical repo dir its relative roots start from. A repo without an
+    /// index is left alone.
+    pub(super) fn update_workspace_index(
+        &self,
+        edit: impl FnOnce(&mut protos::simple_workspace_store::Workspaces, &Path),
+    ) -> Result<()> {
+        let path = self.workspace_index_path();
+        let _lock = FileLock::lock(path.with_extension("lock"))?;
+        let Some(mut index) = self.workspace_index()? else {
+            return Ok(());
+        };
+        edit(&mut index, &self.canonical_repo_dir()?);
+
+        let dir = path.parent().expect("the index is in a directory");
+        let temp = file_util::new_temp_file_with_default_permissions(dir)
+            .with_context(|| format!("cannot write in {}", dir.display()))?;
+        fs::write(temp.path(), index.encode_to_vec())
+            .with_context(|| format!("cannot write {}", temp.path().display()))?;
+        temp.persist(&path)
+            .with_context(|| format!("cannot replace {}", path.display()))?;
+        Ok(())
     }
 
     /// Reads the workspace store index, `None` when the repo has none yet.

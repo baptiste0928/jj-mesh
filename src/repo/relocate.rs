@@ -28,11 +28,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Error, Result, bail, ensure};
-use jj_lib::{
-    file_util::{self, normalize_path, relative_path},
-    lock::FileLock,
-};
-use prost::Message as _;
+use jj_lib::file_util::{normalize_path, relative_path};
 
 use super::{JjRepo, Workspace};
 use crate::hint::hinted;
@@ -125,27 +121,14 @@ impl JjRepo {
     }
 
     /// Rewrites the workspace roots the workspace store records, relative
-    /// to the storage, as absolute paths. Under jj's lock on the store.
+    /// to the storage, as absolute paths.
     fn record_absolute_roots(&self) -> Result<()> {
-        let path = self.workspace_index_path();
-        let _lock = FileLock::lock(path.with_extension("lock"))?;
-        let Some(mut index) = self.workspace_index()? else {
-            return Ok(());
-        };
-        let repo_dir = self.canonical_repo_dir()?;
-        for workspace in &mut index.workspaces {
-            let root = normalize_path(&repo_dir.join(OsStr::from_bytes(&workspace.path)));
-            workspace.path = root.into_os_string().into_encoded_bytes();
-        }
-
-        let dir = path.parent().expect("the index is in a directory");
-        let temp = file_util::new_temp_file_with_default_permissions(dir)
-            .with_context(|| format!("cannot write in {}", dir.display()))?;
-        fs::write(temp.path(), index.encode_to_vec())
-            .with_context(|| format!("cannot write {}", temp.path().display()))?;
-        temp.persist(&path)
-            .with_context(|| format!("cannot replace {}", path.display()))?;
-        Ok(())
+        self.update_workspace_index(|index, repo_dir| {
+            for workspace in &mut index.workspaces {
+                let root = normalize_path(&repo_dir.join(OsStr::from_bytes(&workspace.path)));
+                workspace.path = root.into_os_string().into_encoded_bytes();
+            }
+        })
     }
 }
 
