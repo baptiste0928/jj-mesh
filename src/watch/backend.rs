@@ -2,7 +2,7 @@
 //! notify callback construction.
 
 use anyhow::{Context as _, Result};
-use notify::{Event, RecommendedWatcher};
+use notify::{Config, Event, EventKindMask, RecommendedWatcher, Watcher as _};
 
 /// What a watch source reports to the async side.
 #[derive(Debug)]
@@ -15,21 +15,21 @@ pub(super) enum Signal<T> {
 
 /// Creates the notify backend. `map` decides what each event means and
 /// `deliver` hands the signal to the async side; backend errors become
-/// [`Signal::Failed`]. Access events never signal: the consumer's own
+/// [`Signal::Failed`]. Access events are not watched: the consumer's own
 /// reads (snapshots, syncs) must not feed back into the watch.
 pub(super) fn watcher<T>(
     mut map: impl FnMut(Event) -> Option<Signal<T>> + Send + 'static,
     mut deliver: impl FnMut(Signal<T>) + Send + 'static,
 ) -> Result<RecommendedWatcher> {
-    notify::recommended_watcher(move |event: notify::Result<Event>| {
+    let handler = move |event: notify::Result<Event>| {
         let signal = match event {
             Err(err) => Some(Signal::Failed(format!("watch backend error: {err}"))),
-            Ok(event) if event.kind.is_access() => None,
             Ok(event) => map(event),
         };
         if let Some(signal) = signal {
             deliver(signal);
         }
-    })
-    .context("cannot create filesystem watcher")
+    };
+    let config = Config::default().with_event_kinds(EventKindMask::CORE);
+    RecommendedWatcher::new(handler, config).context("cannot create filesystem watcher")
 }

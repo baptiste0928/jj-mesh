@@ -61,7 +61,7 @@
             version = (nixpkgs.lib.importTOML ./Cargo.toml).package.version;
 
             src = self;
-            cargoHash = "sha256-h44RmGhk5h1ZpBUbAE5iB05hNaU9I01PWmIT5AKayCo=";
+            cargoHash = "sha256-VrqSnxrzDd2JcPVabJlPi4u3bvyTVJYq/UlvvHi5+L8=";
 
             doCheck = false; # Don't run tests on the flake
             dontCargoUseSystemLibs = true; # Keep vendored C libraries

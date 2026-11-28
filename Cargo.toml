@@ -7,9 +7,9 @@ edition = "2024"
 license = "ISC"
 
 [dependencies]
-anyhow = "1.0.104"
-clap = { version = "4.6.7", features = ["derive", "wrap_help"] }
-clap_complete = { version = "4.6.11", features = ["unstable-dynamic"] }
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "wrap_help"] }
+clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 console = "0.16.6"
 data-encoding = "2.11.1"
 dialoguer = { version = "0.12.0", default-features = false }
@@ -21,15 +21,15 @@ gix = { version = "0.90.0", default-features = false, features = ["sha1", "sha25
 gix-pack = "0.77.0"
 indicatif = "0.18.6"
 ignore = "0.4"
-iroh = { version = "1.4.1", features = ["platform-verifier"] }
-jiff = "0.2.39"
+iroh = { version = "1.5.0", features = ["platform-verifier"] }
+jiff = "0.2.46"
 jj-lib = "=0.47.1" # Exact pin since jj's on-disk formats are internal and may change between releases
 mimalloc = "0.1.52"
-notify = "8.2.1"
-pollster = "1.0.1"
-postcard = { version = "1.1.3", features = ["use-std"] }
-prost = "0.14.4"
-rand = "0.10.3"
+notify = "9.0.0"
+pollster = "1.0.3"
+postcard = { version = "1.2.0", features = ["use-std"] }
+prost = "0.14.6"
+rand = "0.10.4"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_bytes = "0.11.19"
 serde_json = "1.0.154"
@@ -38,7 +38,7 @@ tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["io-util", "net", "process", "rt", "signal", "sync", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-zstd = "0.14.3"
+zstd = "0.14.5"
 shell-words = "1.1.1"
 
 [target.'cfg(unix)'.dependencies]

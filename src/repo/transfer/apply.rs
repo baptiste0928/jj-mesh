@@ -146,8 +146,7 @@ fn parents_of(
         None => repo
             .read_operation(id)
             .block_on()
-            .map(|op| op.parents)
-            .unwrap_or_default(),
+            .map_or_default(|op| op.parents),
     }
 }
 
