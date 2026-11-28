@@ -10,19 +10,16 @@ use iroh::{
 use super::sync::MAX_UNI_STREAMS;
 use crate::config::MachineKey;
 
-/// Bytes a peer may send on one stream ahead of our reads: 2 MiB, about
-/// 20 MB/s at 100 ms of latency. noq-proto 1.4 closes the connection when
-/// a stream buffers more than about 2048 packets, 2.4 MB at the minimum
-/// MTU.
-// TODO: raise back to 16 MiB once a noq-proto release includes
-// https://github.com/n0-computer/noq/pull/866.
-const STREAM_WINDOW: u32 = 2 << 20;
+/// Bytes a peer may send on one stream ahead of our reads: 16 MiB, about
+/// 160 MB/s at 100 ms of latency.
+const STREAM_WINDOW: u32 = 16 << 20;
 
 /// Bytes a peer may send across all streams of a connection ahead of our
-/// reads, and that we send ahead of acknowledgments: room for a few
-/// fetches at full speed, bounding what any endpoint that completes a
-/// handshake can make us buffer.
-const CONNECTION_WINDOW: u32 = 4 * STREAM_WINDOW;
+/// reads, and that we send ahead of acknowledgments: one fetch at full
+/// speed, with room left for the other streams while it stalls on pack
+/// ingest, bounding what any endpoint that completes a handshake can make
+/// us buffer.
+const CONNECTION_WINDOW: u32 = STREAM_WINDOW + (4 << 20);
 
 /// How the iroh endpoint reaches the network.
 #[derive(Debug, Clone, Default)]
