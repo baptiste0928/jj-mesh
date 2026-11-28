@@ -179,16 +179,6 @@ impl TreeWatcher {
         }
     }
 
-    /// Drops the events queued so far without reporting them as changes,
-    /// while keeping the watched set correct. Lets the caller swallow the
-    /// events its own working-copy writes caused, which would otherwise
-    /// schedule a snapshot of that very work.
-    pub async fn discard_queued(&mut self) -> Result<()> {
-        self.pending = false;
-        self.drain_queued()?;
-        self.settle().await
-    }
-
     /// Handles everything already queued, in one batch: an event burst
     /// costs at most one walk. Returns whether any of it was a real
     /// change.
@@ -698,25 +688,6 @@ mod tests {
             !watch.is_watched(&root.join("link")),
             "a symlink must never hold a watch",
         );
-    }
-
-    /// Events queued while the consumer was away can be dropped on the
-    /// floor without losing the watched set.
-    #[tokio::test]
-    async fn discards_queued_events() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = workdir(&tmp);
-        let mut watch = watch(&root).await;
-
-        fs::create_dir(root.join("dir")).unwrap();
-        fs::write(root.join("file"), "x").unwrap();
-        tokio::time::sleep(QUIET).await;
-        watch.discard_queued().await.unwrap();
-        assert_quiet(&mut watch).await;
-
-        // The directory that appeared meanwhile is watched all the same.
-        fs::write(root.join("dir/inner"), "x").unwrap();
-        assert_changed(&mut watch).await;
     }
 
     #[tokio::test]

@@ -147,7 +147,7 @@ impl WorkspaceTask {
         if settings.update_stale
             && let Some(head) = head
         {
-            self.update_stale(&head, &mut tree).await?;
+            self.update_stale(&head).await;
         }
         // Edits made while the watch was down produce no event, so the
         // working copy is snapshotted once on start: it is the only
@@ -163,18 +163,15 @@ impl WorkspaceTask {
                     let head = self.head.borrow_and_update().clone();
                     if settings.update_stale
                         && let Some(head) = head
-                        && self.update_stale(&head, &mut tree).await?
                     {
-                        // update-stale snapshots the working copy itself,
-                        // so a pending snapshot has just been done.
-                        snap.done();
+                        self.update_stale(&head).await;
                     }
                 }
                 changed = tree_changed(&mut tree) => {
                     changed?;
                     snap.arm(interval);
                 }
-                () = sleep_until(snap.deadline) => self.snapshot(&mut snap, &mut tree).await?,
+                () = sleep_until(snap.deadline) => self.snapshot(&mut snap).await,
             }
         }
     }
@@ -193,14 +190,10 @@ impl WorkspaceTask {
     }
 
     /// Runs `jj workspace update-stale` when the working copy may be stale
-    /// at `head`; returns whether it ran. The command snapshots the whole
-    /// working copy before checking anything, so it must not run on
-    /// operations that cannot have made it stale.
-    async fn update_stale(
-        &self,
-        head: &OperationId,
-        tree: &mut Option<TreeWatcher>,
-    ) -> Result<bool> {
+    /// at `head`. The command snapshots the whole working copy before
+    /// checking anything, so it must not run on operations that cannot have
+    /// made it stale.
+    async fn update_stale(&self, head: &OperationId) {
         // Blocking: reads the checkout file and two views.
         let stale = {
             let (workspace, repo, head) =
@@ -212,40 +205,34 @@ impl WorkspaceTask {
         // Logged only when known stale: update-stale succeeds on a fresh
         // working copy too.
         let known = match stale {
-            Ok(false) => return Ok(false),
+            Ok(false) => return,
             Ok(true) => true,
             Err(err) => {
                 debug!("cannot check staleness, updating anyway: {err:#}");
                 false
             }
         };
-        if self.run_jj(&["workspace", "update-stale"], tree).await? && known {
+        if self.run_jj(&["workspace", "update-stale"]).await && known {
             info!("updated stale working copy");
         }
-        Ok(true)
     }
 
     /// Snapshots the working copy through the jj binary, which applies
     /// the user's snapshot configuration and takes the working-copy lock.
-    async fn snapshot(
-        &self,
-        snap: &mut Snapshotting,
-        tree: &mut Option<TreeWatcher>,
-    ) -> Result<()> {
+    async fn snapshot(&self, snap: &mut Snapshotting) {
         debug!("snapshotting working copy");
         let started = Instant::now();
-        self.run_jj(&["util", "snapshot"], tree).await?;
+        self.run_jj(&["util", "snapshot"]).await;
         snap.finished(started);
-        Ok(())
     }
 
-    /// Runs one working-copy jj command, then drops the events it caused:
-    /// update-stale writes working-copy files, and letting the watcher
-    /// see them would schedule a snapshot of the daemon's own work, on
-    /// and on. A failed command only warns: the working copy may be locked
-    /// by an ongoing command, and the next trigger retries. Returns whether
-    /// the command succeeded.
-    async fn run_jj(&self, args: &[&str], tree: &mut Option<TreeWatcher>) -> Result<bool> {
+    /// Runs one working-copy jj command. Its own file writes reach the tree
+    /// watcher like user edits made meanwhile, which they cannot be told
+    /// from: after an update-stale they schedule one snapshot, which
+    /// records nothing. A failed command only warns: the working copy may be locked by an
+    /// ongoing command, and the next trigger retries. Returns whether the
+    /// command succeeded.
+    async fn run_jj(&self, args: &[&str]) -> bool {
         self.wait_git_idle().await;
         let result = {
             let _serial = self.ctx.jj.lock().await;
@@ -254,10 +241,7 @@ impl WorkspaceTask {
         if let Err(err) = &result {
             warn!("jj {} failed: {err:#}", args.join(" "));
         }
-        if let Some(watcher) = tree {
-            watcher.discard_queued().await?;
-        }
-        Ok(result.is_ok())
+        result.is_ok()
     }
 
     /// Waits until git has no operation in progress in the working copy.
@@ -325,13 +309,8 @@ impl Snapshotting {
 
     /// Records a snapshot that ran, from the instant it started.
     fn finished(&mut self, started: Instant) {
-        self.done();
-        self.earliest = Some(Instant::now() + started.elapsed() * SNAPSHOT_DUTY_DIVISOR);
-    }
-
-    /// Clears the pending snapshot, after something else did the work.
-    fn done(&mut self) {
         self.deadline = None;
+        self.earliest = Some(Instant::now() + started.elapsed() * SNAPSHOT_DUTY_DIVISOR);
     }
 }
 
