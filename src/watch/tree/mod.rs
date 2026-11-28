@@ -134,6 +134,8 @@ impl TreeWatcher {
             },
         )?;
         if is_recursive() {
+            #[cfg(target_os = "macos")]
+            raise_fd_limit();
             watcher
                 .watch(root, RecursiveMode::Recursive)
                 .with_context(|| format!("cannot watch {}", root.display()))?;
@@ -343,6 +345,42 @@ impl TreeWatcher {
 /// of each directory.
 fn is_recursive() -> bool {
     RecommendedWatcher::kind() == WatcherKind::Fsevent
+}
+
+/// Raises the process's soft open-file limit to 10240.
+///
+/// FSEvents corrupts the descriptor table once the process watches more
+/// roots than about a tenth of that limit, see
+/// <https://github.com/notify-rs/notify/pull/971> and its reproducer
+/// <https://github.com/daandemeyer/fsevents-fd-repro>.
+#[cfg(target_os = "macos")]
+fn raise_fd_limit() {
+    static RAISED: std::sync::Once = std::sync::Once::new();
+    RAISED.call_once(|| {
+        /// The value `setrlimit(2)` recommends
+        const OPEN_MAX: libc::rlim_t = 10240;
+
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is a valid `rlimit` to write into.
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
+            warn!(error = %std::io::Error::last_os_error(), "cannot read the open-file limit");
+            return;
+        }
+        let target = limit.rlim_max.min(OPEN_MAX);
+        if limit.rlim_cur >= target {
+            return;
+        }
+        limit.rlim_cur = target;
+        // SAFETY: `limit` is a valid `rlimit`, its soft value within the hard one.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) } != 0 {
+            warn!(error = %std::io::Error::last_os_error(), "cannot raise the open-file limit");
+        } else {
+            debug!(limit = target, "raised the open-file limit");
+        }
+    });
 }
 
 /// Whether an event on `path` comes from the watched tree: a watched
