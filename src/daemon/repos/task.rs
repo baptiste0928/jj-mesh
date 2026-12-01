@@ -156,6 +156,7 @@ struct RepoTask {
 /// it failed.
 async fn run_repo(task: RepoTask) {
     let mut backoff = Backoff::new(BACKOFF_MIN, BACKOFF_MAX);
+    let mut missing = false;
 
     loop {
         task.set_state(RepoState::Opening);
@@ -168,11 +169,13 @@ async fn run_repo(task: RepoTask) {
                 info!("repo configuration changed; reopening");
                 task.hub.repo_closed(&task.id);
                 backoff.reset();
+                missing = false;
                 continue;
             }
             Err(err) => err,
         };
-        warn!("repo watch failed: {err:#}");
+        // A watch that got past opening found the repo back.
+        missing &= matches!(*task.state.lock().unwrap(), RepoState::Opening);
         // The stores may be stale (moved disk, replaced repo): stop
         // serving fetches from them until the reopen succeeds.
         task.hub.repo_closed(&task.id);
@@ -184,21 +187,27 @@ async fn run_repo(task: RepoTask) {
         let until = Instant::now() + delay;
         // A missing repo directory is not a repo problem to diagnose but a
         // gone repo (unmounted disk, or deleted without `jj-mesh repo forget`):
-        // surfaced as its own state so the status can suggest the fix. The
-        // stat runs on a blocking thread; a hung mount is one of the very
-        // conditions being probed.
+        // surfaced as its own state so the status can suggest the fix, and
+        // logged once rather than on every retry. The stat runs on a
+        // blocking thread; a hung mount is one of the very conditions being
+        // probed.
         let path = task.path.clone();
         let present = crate::spawn_blocking(move || repo_present(&path))
             .await
             .unwrap_or(true);
         if present {
+            warn!("repo watch failed: {err:#}");
             task.set_state(RepoState::Backoff {
                 until,
                 error: truncated_error(&err),
             });
         } else {
+            if !missing {
+                warn!(path = %task.path.display(), "repo directory missing; retrying quietly");
+            }
             task.set_state(RepoState::Missing { until });
         }
+        missing = !present;
         tokio::time::sleep(delay).await;
     }
 }

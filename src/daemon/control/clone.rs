@@ -11,7 +11,7 @@ use super::{
     protocol::{CLONE_PROGRESS_INTERVAL, CloneProgress, Response},
     server::{ControlContext, client_gone, respond},
 };
-use crate::{config::Repo, repo::transfer};
+use crate::{config::Repo, daemon::bare::PullGuard, hint::hinted, repo::transfer};
 
 /// Pulls the mesh repo named `name` into the freshly initialized repo at
 /// `path`, streaming progress frames while the pull runs. Stops the pull
@@ -74,6 +74,19 @@ async fn clone_pull_and_register(
 ) -> Result<Response> {
     let state = ctx.store.snapshot();
     let id = state.resolve_repo(name)?;
+    let _pull = ctx
+        .bare
+        .reserve(&id)
+        .map(PullGuard::waking)
+        .ok_or_else(|| {
+            hinted(
+                format!(
+                    "{} is already being pulled on this machine",
+                    state.repo_name(&id).unwrap_or(name)
+                ),
+                "Retry once the pull is done",
+            )
+        })?;
     let sources = ctx.hub.clone_sources(&id, name)?;
     let repo = Repo {
         path: path.to_owned(),

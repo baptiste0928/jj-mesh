@@ -35,7 +35,7 @@ use crate::{
     config::{ConfigDir, MeshRepo, MeshState, ObjectHash, Repo, validate_name},
     daemon::control::{self, CloneProgress, Request, Response, TransferPhase, WorkspaceHold},
     hint::hinted,
-    repo::{Identity, JjRepo},
+    repo::{Identity, JjRepo, repo_present},
 };
 
 /// Clone a repo from another machine
@@ -106,6 +106,13 @@ pub fn run(args: CloneArgs, dir: &ConfigDir) -> Result<()> {
     };
     let settings = &args.settings;
     match id.as_ref().and_then(|id| state.repos.get(id)) {
+        Some(repo) if !repo_present(&repo.path) => Err(hinted(
+            format!(
+                "{name} is registered in {}, which is missing",
+                ui::path(&repo.path)
+            ),
+            format!("Run `jj-mesh repo forget {name}` if it was deleted"),
+        )),
         Some(repo) if repo.bare => {
             let bare = JjRepo::at(&repo.path)?;
             let workspace = match args.workspace {
@@ -317,7 +324,7 @@ fn add_bare_workspace(
     start_on_trunk(path);
 
     ui::success(format_args!(
-        "Added workspace {workspace} of the bare repo of {name} in {}",
+        "Cloned repo {name} at {}, as workspace {workspace} of its bare repo",
         ui::path(path),
     ));
     Ok(())

@@ -26,6 +26,10 @@
 //! left for the user to delete. Unused bare repos are unregistered once
 //! server mode is off, and deleted once unregistered.
 //!
+//! A pull runs once per repo: the task skips the repos a `jj-mesh clone`
+//! is pulling, and a clone fails while the task pulls its repo (see
+//! [`BareRepos::reserve`]).
+//!
 //! A repo registered with its own storage can move into a bare repo
 //! instead of being pulled again, its workspaces then using the bare repo
 //! (see [`BareRepos::store`]).
@@ -75,6 +79,34 @@ pub struct BareRepos {
     changed: Notify,
     /// Held while dropping and deleting bare repos, and while moving one in.
     cleanup: Mutex<()>,
+    /// The repos being pulled, by the task or a clone.
+    pulling: std::sync::Mutex<BTreeSet<RepoId>>,
+}
+
+/// A pull reservation of a repo, released on drop.
+#[derive(Debug)]
+pub struct PullGuard {
+    bare: Arc<BareRepos>,
+    id: RepoId,
+    /// Whether the release wakes the task, which may then pull the repo.
+    wake: bool,
+}
+
+impl PullGuard {
+    /// Wakes the task on release: a failed clone leaves the repo to pull.
+    pub fn waking(mut self) -> Self {
+        self.wake = true;
+        self
+    }
+}
+
+impl Drop for PullGuard {
+    fn drop(&mut self) {
+        self.bare.pulling.lock().unwrap().remove(&self.id);
+        if self.wake {
+            self.bare.sync();
+        }
+    }
 }
 
 impl BareRepos {
@@ -83,7 +115,22 @@ impl BareRepos {
             root: dir.bare_dir().to_owned(),
             changed: Notify::new(),
             cleanup: Mutex::new(()),
+            pulling: std::sync::Mutex::default(),
         }
+    }
+
+    /// Reserves the pull of `id` until the guard drops, `None` when a pull
+    /// of it is already running.
+    pub fn reserve(self: &Arc<Self>, id: &RepoId) -> Option<PullGuard> {
+        self.pulling
+            .lock()
+            .unwrap()
+            .insert(id.clone())
+            .then(|| PullGuard {
+                bare: self.clone(),
+                id: id.clone(),
+                wake: false,
+            })
     }
 
     /// The canonical `<id>` directory of a bare repo, when it holds repo
@@ -343,6 +390,10 @@ impl Task {
             return false;
         }
         let Some((name, object_hash)) = state.mesh_repos.get(id).and_then(MeshRepo::present) else {
+            return false;
+        };
+        let Some(_pull) = self.bare.reserve(id) else {
+            debug!(repo = %name, "not pulling the repo: a clone is pulling it");
             return false;
         };
         // The pull could not move into place.

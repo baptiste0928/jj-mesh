@@ -60,12 +60,7 @@ async fn spawn_jj(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .with_context(|| {
-            format!(
-                "cannot run {} (is it on PATH? see JJ_BIN)",
-                jj_bin().display(),
-            )
-        })?;
+        .map_err(|err| spawn_error(err, Some(root)))?;
 
     let (stdout, stderr) = tokio::join!(
         read_capped(child.stdout.take()),
@@ -82,6 +77,21 @@ async fn spawn_jj(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
         crate::config::sanitize_bounded(String::from_utf8_lossy(&stderr).trim()),
     );
     Ok(stdout)
+}
+
+/// The error of a jj command failing to start in `dir`. The OS reports a
+/// missing `dir` like a missing binary.
+pub fn spawn_error(err: std::io::Error, dir: Option<&Path>) -> anyhow::Error {
+    let context = match dir {
+        Some(dir) if !dir.is_dir() => {
+            format!("cannot run jj in {}: no such directory", dir.display())
+        }
+        _ => format!(
+            "cannot run {} (is it on PATH? see JJ_BIN)",
+            jj_bin().display(),
+        ),
+    };
+    anyhow::Error::new(err).context(context)
 }
 
 /// Reads the first [`MAX_JJ_OUTPUT`] bytes of a child's pipe. A full pipe

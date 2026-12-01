@@ -45,6 +45,7 @@ use crate::config::ObjectHash;
 pub use self::{
     jj::{
         jj_bin, jj_output, jj_peer_warning, jj_version, jj_version_warning, repo_present, run_jj,
+        spawn_error,
     },
     open::OpenRepo,
     relocate::{Relocation, RelocationError},
