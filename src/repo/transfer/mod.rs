@@ -51,6 +51,7 @@ use std::collections::HashMap;
 use jj_lib::op_store::{OperationId, ViewId};
 
 pub use fetch::fetch;
+pub use import::Refused;
 pub use serve::{refuse, serve};
 
 use super::{
@@ -71,6 +72,11 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Pulls a whole history into a fresh repo.
+    ///
+    /// Asks for the source's object store as it is, without walking it.
+    pub const CLONE: Mode = Mode::Plain(GitTransferFormat::Store);
+
     /// The git format to ask the serving peer for.
     fn format(self) -> GitTransferFormat {
         match self {

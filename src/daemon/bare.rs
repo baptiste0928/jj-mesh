@@ -54,7 +54,7 @@ use super::{
 };
 use crate::{
     config::{ConfigDir, MeshRepo, MeshState, ObjectHash, Repo, RepoId, create_private},
-    repo::{JjRepo, RelocationError, run_jj},
+    repo::{JjRepo, RelocationError, run_jj, transfer::Mode},
 };
 
 /// How often to reconcile without a wakeup: workspaces come and go without
@@ -456,7 +456,10 @@ impl Task {
             .context("bare repo init task failed")??;
         }
 
-        let outcome = self.hub.pull(id, sources, &partial, &|_, _| {}).await?;
+        let outcome = self
+            .hub
+            .pull(id, sources, &partial, Mode::CLONE, &|_, _| {})
+            .await?;
 
         fs::rename(&partial, &repo.path)
             .with_context(|| format!("cannot move the repo to {}", repo.path.display()))?;

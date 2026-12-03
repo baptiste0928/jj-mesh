@@ -116,6 +116,13 @@ pub enum Request {
     /// server mode; its workspaces then use the bare repo. Answered with
     /// [`Response::RepoStored`] or [`Response::Error`].
     StoreRepo { repo: String },
+    /// Pull a mesh repo into an existing jj repo, and register it.
+    ///
+    /// Pulls the mesh repo named `name` into the jj repo at `path`, merging
+    /// both histories (see `jj-mesh import`). Refused before anything is
+    /// published when the merge would be destructive. Answered like
+    /// [`Request::CloneRepo`].
+    ImportRepo { name: String, path: PathBuf },
 }
 
 /// A daemon answer to a [`Request`].
@@ -134,7 +141,7 @@ pub enum Response {
         name: String,
         endpoint: EndpointId,
     },
-    /// The clone pull completed and the repo is registered.
+    /// The pull of a clone or an import completed, and the repo is registered.
     Cloned {
         ops: u64,
         git_objects: u64,
@@ -150,7 +157,7 @@ pub enum Response {
     PeerRemoved(EndpointId),
     /// The request failed.
     Error(String),
-    /// Progress of an in-flight clone pull, re-sent at least every
+    /// Progress of an in-flight pull, re-sent at least every
     /// [`CLONE_PROGRESS_INTERVAL`] until the terminal answer.
     CloneProgress(CloneProgress),
     /// The repo is unregistered on this machine, at this path; the mesh

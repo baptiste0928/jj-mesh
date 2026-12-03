@@ -142,8 +142,23 @@ impl OpenRepo {
 
     /// The announced heads that are not stored or not published. Blocking.
     pub fn missing_heads(&self, announced: &[OperationId]) -> Result<Vec<OperationId>> {
-        const WALK_BUDGET: usize = 1 << 16;
+        self.missing_heads_within(announced, 1 << 16)
+    }
 
+    /// [`Self::missing_heads`] walking the whole op log. Blocking.
+    ///
+    /// An import's refused heads stay stored but unpublished: past the
+    /// budget, they would count as published.
+    pub fn missing_heads_exact(&self, announced: &[OperationId]) -> Result<Vec<OperationId>> {
+        self.missing_heads_within(announced, usize::MAX)
+    }
+
+    /// [`Self::missing_heads`] walking at most `budget` ops. Blocking.
+    fn missing_heads_within(
+        &self,
+        announced: &[OperationId],
+        budget: usize,
+    ) -> Result<Vec<OperationId>> {
         let mut missing: HashSet<&OperationId> = HashSet::new();
         let mut unreached: HashSet<&OperationId> = HashSet::new();
         for head in announced {
@@ -164,7 +179,7 @@ impl OpenRepo {
         let heads = self.op_heads().block_on()?;
         let mut visited: HashSet<OperationId> = heads.iter().cloned().collect();
         let mut stack = heads;
-        let mut budget = WALK_BUDGET;
+        let mut budget = budget;
         while let Some(current) = stack.pop() {
             unreached.remove(&current);
             if unreached.is_empty() {

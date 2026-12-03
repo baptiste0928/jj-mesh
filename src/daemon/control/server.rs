@@ -18,11 +18,11 @@ use tokio::{
 use tracing::{debug, info, warn};
 
 use super::{
-    clone,
     protocol::{
         BUILD, CLIENT_TIMEOUT, ClonableRepo, ConflictStatus, LogsStart, MAX_BUILD_SIZE,
         MAX_MESSAGE_SIZE, PeerReport, Request, Response, Status,
     },
+    pull,
 };
 use crate::{
     config::{ConfigDir, Repo, RepoId},
@@ -40,7 +40,7 @@ use crate::{
         pair,
         wire::{read_message, write_message},
     },
-    repo::JjRepo,
+    repo::{JjRepo, transfer::Mode},
 };
 
 /// Time budget for a whole pairing exchange, from dialing to completion.
@@ -230,8 +230,8 @@ async fn handle_client(
         Err(_) => return,
     };
 
-    // PairJoin, CloneRepo, Logs and HoldWorkspace own their stream
-    // (client-cancel handling, streaming for the clone and logs, and the
+    // PairJoin, CloneRepo, ImportRepo, Logs and HoldWorkspace own their
+    // stream (client-cancel handling, streaming for pulls and logs, and the
     // hold lasting as long as the connection); the rest return a single
     // response and share one error conversion.
     let served = match request {
@@ -239,7 +239,7 @@ async fn handle_client(
         Request::PairHost => reply(&mut stream, pair_host(&ctx).await).await,
         Request::PairJoin { ticket } => pair_join(&mut stream, &ctx, &ticket).await,
         Request::CloneRepo { name, path } => {
-            clone::clone_repo(&mut stream, &ctx, &name, &path).await
+            pull::pull_repo(&mut stream, &ctx, &name, &path, Mode::CLONE).await
         }
         Request::AddRepo { name, path } => {
             reply(&mut stream, add_repo(&ctx, name, path).await).await
@@ -257,6 +257,9 @@ async fn handle_client(
             reply(&mut stream, rename_repo(&ctx, &name, &new)).await
         }
         Request::StoreRepo { repo } => reply(&mut stream, store_repo(&ctx, &repo).await).await,
+        Request::ImportRepo { name, path } => {
+            pull::pull_repo(&mut stream, &ctx, &name, &path, Mode::Import).await
+        }
     };
 
     if let Err(err) = served {

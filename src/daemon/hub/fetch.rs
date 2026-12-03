@@ -1,6 +1,8 @@
-//! Fetches from peers. Repo tasks fetch the heads peers announce; `clone`
-//! and server mode pull whole mesh repos from the sources
-//! [`SyncHub::clone_sources`] resolves.
+//! Fetches from peers.
+//!
+//! Repo tasks fetch the heads peers announce; `clone`, `import` and server
+//! mode pull mesh repos from the sources [`SyncHub::clone_sources`]
+//! resolves.
 
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -12,13 +14,12 @@ use tracing::warn;
 use super::SyncHub;
 use crate::{
     config::RepoId,
-    net::{
-        fetch::{GitTransferFormat, IDLE_TIMEOUT},
-        idle::Idle,
-    },
+    net::{fetch::IDLE_TIMEOUT, idle::Idle},
     repo::{
         JjRepo, OpenRepo,
-        transfer::{self, FetchOutcome, Mode, ProgressSink, TransferPhase, TransferProgress},
+        transfer::{
+            self, FetchOutcome, Mode, ProgressSink, Refused, TransferPhase, TransferProgress,
+        },
     },
 };
 
@@ -57,14 +58,19 @@ impl SyncHub {
         transfer::fetch(repo, id, wants, mode, &mut send, &mut recv, progress).await
     }
 
-    /// Pulls the full state of the mesh repo `id` into the repo at
-    /// `path`, from the first of `sources` that serves it, reporting each
-    /// attempt's progress with the source peer's name.
+    /// Pulls the mesh repo `id` into the repo at `path` from one of `sources`.
+    ///
+    /// Each attempt's progress is reported with the source peer's name. A
+    /// clone pulls from the first source that serves it. An import asks only
+    /// for the heads the repo lacks, from the first source that has any: it
+    /// fetches nothing only when no connected source has any, and stops at
+    /// the first refusal (see [`Refused`]).
     pub async fn pull(
         &self,
         id: &RepoId,
         sources: Vec<CloneSource>,
         path: &Path,
+        mode: Mode,
         progress: &(dyn Fn(&str, TransferProgress) + Send + Sync),
     ) -> Result<FetchOutcome> {
         let repo_path = path.to_owned();
@@ -74,7 +80,8 @@ impl SyncHub {
         .await
         .context("repo open task failed")??;
 
-        let mut last_error = anyhow!("no usable source peer");
+        let mut last_error = None;
+        let mut in_sync = false;
         for CloneSource { peer, heads } in sources {
             if self.connection(&peer).is_none() {
                 continue;
@@ -85,20 +92,41 @@ impl SyncHub {
             let sink = |transfer| progress(&peer_name, transfer);
             sink(TransferProgress::start(TransferPhase::Ops));
 
-            // A pull fetches a whole history into an empty repo: the
-            // serving peer sends its object store as it is, without
-            // walking it.
-            let mode = Mode::Plain(GitTransferFormat::Store);
+            let wants = match mode {
+                Mode::Plain(_) => heads,
+                Mode::Import => {
+                    let repo = repo.clone();
+                    let wants = crate::spawn_blocking(move || repo.missing_heads_exact(&heads))
+                        .await
+                        .context("head check task failed")??;
+                    if wants.is_empty() {
+                        in_sync = true;
+                        continue;
+                    }
+                    wants
+                }
+            };
             match self
-                .fetch(&peer, &repo, id, &heads, mode, ProgressSink::new(&sink))
+                .fetch(&peer, &repo, id, &wants, mode, ProgressSink::new(&sink))
                 .await
             {
                 Ok(outcome) => return Ok(outcome),
-                Err(err) => last_error = err.context(format!("pull from {peer_name} failed")),
+                Err(err) if err.downcast_ref::<Refused>().is_some() => return Err(err),
+                Err(err) => {
+                    let err = err.context(format!("pull from {peer_name} failed"));
+                    warn!("pull attempt failed: {err:#}");
+                    last_error = Some(err);
+                }
             }
-            warn!("pull attempt failed: {last_error:#}");
         }
-        Err(last_error)
+        match last_error {
+            Some(err) => Err(err),
+            None if in_sync => Ok(FetchOutcome {
+                ops: 0,
+                git_objects: 0,
+            }),
+            None => Err(anyhow!("no usable source peer")),
+        }
     }
 
     /// The live connection to a peer, for opening fetch streams.

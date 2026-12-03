@@ -356,6 +356,32 @@ impl Machine {
         )
         .await;
     }
+
+    /// Imports the existing repo at `path` into the mesh repo `name`.
+    ///
+    /// Sends the request `jj-mesh import` sends, retrying while the daemon
+    /// still lacks a usable source announcement. Returns the daemon's error.
+    pub async fn import_repo(&self, name: &str, path: &Path) -> Result<()> {
+        let request = Request::ImportRepo {
+            name: name.to_owned(),
+            path: std::fs::canonicalize(path).unwrap(),
+        };
+        let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+        loop {
+            match self.try_streaming_request(&request).await.into_result() {
+                Ok(Response::Cloned { .. }) => return Ok(()),
+                Ok(other) => panic!("{}: unexpected response {other:?}", self.name),
+                // From `SyncHub::clone_sources`, while no source announced.
+                Err(err)
+                    if format!("{err:#}").contains("no connected peer holds")
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
 }
 
 /// Pairs `a` (hosting) with `b` (joining) and waits until the persistent
