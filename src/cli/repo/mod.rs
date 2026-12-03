@@ -4,6 +4,8 @@ mod add;
 mod batch;
 mod clone;
 mod forget;
+mod import;
+mod pull;
 mod remove;
 mod rename;
 mod settings;
@@ -16,8 +18,13 @@ use clap::{Args, Subcommand};
 pub(super) use self::{
     add::{AddArgs, run as add},
     clone::{CloneArgs, run as clone},
+    import::{ImportArgs, run as import},
 };
-use crate::{config::ConfigDir, repo::spawn_error};
+use crate::{
+    cli::ui,
+    config::{ConfigDir, validate_name},
+    repo::{JjRepo, Workspace, spawn_error},
+};
 
 /// Manage the repos synchronized on the mesh
 ///
@@ -35,6 +42,7 @@ enum RepoCommand {
     Add(add::AddArgs),
     Clone(clone::CloneArgs),
     Forget(forget::ForgetArgs),
+    Import(import::ImportArgs),
     Remove(remove::RemoveArgs),
     Rename(rename::RenameArgs),
 }
@@ -45,9 +53,52 @@ pub fn run(args: RepoArgs, dir: &ConfigDir) -> Result<()> {
         RepoCommand::Add(args) => add::run(args, dir),
         RepoCommand::Clone(args) => clone::run(args, dir),
         RepoCommand::Forget(args) => forget::run(args, dir),
+        RepoCommand::Import(args) => import::run(args, dir),
         RepoCommand::Remove(args) => remove::run(args, dir),
         RepoCommand::Rename(args) => rename::run(args, dir),
     }
+}
+
+/// The repo of the workspace at `path`.
+///
+/// Warns when the workspace is a secondary one: `verb` (e.g. "adding")
+/// covers the whole repo.
+fn discover_repo(path: &Path, verb: &str) -> Result<JjRepo> {
+    let workspace = Workspace::discover(path)?;
+    let repo = workspace.repo()?;
+    if !workspace.is_main() {
+        ui::warning(format_args!(
+            "{} is a secondary workspace, {verb} its repo at {} (all its workspaces are synced)",
+            ui::path(workspace.root()),
+            ui::path(repo.root()),
+        ));
+    }
+    Ok(repo)
+}
+
+/// Names the main workspace of `repo` for the mesh, returning a new name.
+///
+/// Uses `requested`, or the machine name while it has jj's `default` name,
+/// so workspace names stay unique across the mesh; a deliberately named
+/// workspace is kept. Returns the new name only when it changed.
+fn name_main_workspace(
+    repo: &JjRepo,
+    requested: Option<String>,
+    machine: &str,
+) -> Result<Option<String>> {
+    let current = repo.workspace()?.name()?;
+    let name = match requested {
+        Some(name) => name,
+        None if current == "default" => machine.to_owned(),
+        None => return Ok(None),
+    };
+    if name == current {
+        return Ok(None);
+    }
+    // The daemon would leave a workspace with an invalid name unsynced.
+    validate_name("workspace", &name)?;
+    jj(Some(repo.root()), &["workspace", "rename", &name])?;
+    Ok(Some(name))
 }
 
 /// The value of the jj config `key` as seen from `dir`, `None` when unset.

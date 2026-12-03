@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Added `jj-mesh import` to import an existing clone of a mesh repo**. Both histories are merged,
+  and the operation is refused when the merge would be destructive.
+
 ## [0.3.1] - 2026-11-28
 
 ### Added

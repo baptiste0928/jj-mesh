@@ -169,3 +169,24 @@ async fn server_refuses_an_import() {
     let err = b.import_repo("proj", &dir_b).await.unwrap_err();
     assert!(format!("{err:#}").contains("server"), "{err:#}");
 }
+
+/// `jj-mesh import` renames a `default` main workspace after the machine.
+#[tokio::test]
+async fn cli_import_names_the_workspace_after_the_machine() {
+    let mesh = TestMesh::new();
+    let (a, b) = mesh.connected_pair().await;
+    upstream(&mesh);
+    let dir_a = clone_upstream(&mesh, "a", "machine-a");
+    a.add_repo("proj", &dir_a).await;
+    mesh.jj.jj(
+        mesh.jj.path(),
+        &["git", "clone", "--colocate", "up.git", "b"],
+    );
+    let dir_b = mesh.jj.path().join("b");
+
+    b.wait_available("proj").await;
+    mesh.cli(&b, &["import", "--yes", "proj", "b"]).await;
+    wait_converged(&dir_a, &dir_b).await;
+    let workspaces = mesh.jj.jj_output(&dir_a, &["workspace", "list"]);
+    assert!(workspaces.contains("machine-b"), "{workspaces}");
+}

@@ -17,23 +17,24 @@
 
 use std::{
     path::{Component, Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-use anyhow::{Context as _, Error, Result, bail, ensure};
+use anyhow::{Context as _, Error, Result, ensure};
 use clap::{Args, ValueHint};
 use clap_complete::ArgValueCandidates;
-use indicatif::{HumanBytes, HumanDuration, ProgressBar, ProgressStyle};
+use indicatif::HumanDuration;
 use pollster::FutureExt as _;
 
 use super::{
     config, jj,
+    pull::pull,
     settings::{Scope, SettingsArgs},
 };
 use crate::{
     cli::{complete, ui},
     config::{ConfigDir, MeshRepo, MeshState, ObjectHash, Repo, validate_name},
-    daemon::control::{self, CloneProgress, Request, Response, TransferPhase, WorkspaceHold},
+    daemon::control::{self, Request, WorkspaceHold},
     hint::hinted,
     repo::{Identity, JjRepo, repo_present},
 };
@@ -52,8 +53,8 @@ pub struct CloneArgs {
 
     /// Directory to create the repo in (defaults to the repo name)
     ///
-    /// The target directory must not exist before the clone. There is currently
-    /// no way of adding a previous clone back into the mesh.
+    /// The target directory must not exist before the clone. Use `jj-mesh
+    /// import` for an existing copy of the repo.
     #[arg(value_hint = ValueHint::DirPath)]
     path: Option<PathBuf>,
 
@@ -206,10 +207,7 @@ fn clone(
     // The directory exists from here on: a failed pull removes it again so
     // a retry starts clean. Settings are written before the daemon
     // registers the repo.
-    if let Err(err) = settings
-        .write(path, Scope::Repo)
-        .and_then(|()| pull(dir, name, path, workspace))
-    {
+    if let Err(err) = pull_fresh(dir, name, path, workspace, settings) {
         return Err(clean_failed_clone(dir, name, path, err));
     }
 
@@ -434,33 +432,24 @@ fn default_path(name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Names the workspace, then asks the daemon to pull and register the
-/// repo, streaming its progress. On failure the repo stays unregistered,
-/// except when the response of a successful pull was lost (see
-/// [`clean_failed_clone`]).
-fn pull(dir: &ConfigDir, name: &str, path: &Path, workspace: &str) -> Result<()> {
+/// Pulls the mesh repo `name` into the fresh repo at `path`.
+///
+/// Writes the settings and names the workspace first.
+fn pull_fresh(
+    dir: &ConfigDir,
+    name: &str,
+    path: &Path,
+    workspace: &str,
+    settings: &SettingsArgs,
+) -> Result<()> {
+    settings.write(path, Scope::Repo)?;
     jj(Some(path), &["workspace", "rename", workspace])?;
-
-    ui::info(format_args!("Pulling repo {name} from the mesh..."));
     let request = Request::CloneRepo {
         name: name.to_owned(),
         path: std::fs::canonicalize(path)
             .with_context(|| format!("cannot resolve {}", path.display()))?,
     };
-
-    let bar = ProgressBar::new_spinner().with_style(spinner_style());
-    bar.set_message("Contacting peers...");
-    bar.enable_steady_tick(Duration::from_millis(100));
-    let pulled =
-        control::request_streaming_blocking(dir, &request, control::CLONE_IDLE_WAIT, |progress| {
-            show_progress(&bar, &progress);
-        });
-
-    bar.finish_and_clear();
-    match pulled? {
-        Response::Cloned { .. } => Ok(()),
-        response => bail!("unexpected response from the daemon: {response:?}"),
-    }
+    pull(dir, name, &request)
 }
 
 /// Removes the directory a failed clone created. The daemon registers the
@@ -498,69 +487,4 @@ fn start_on_trunk(path: &Path) {
         r#"latest(bookmarks(exact:"main") | bookmarks(exact:"master") | bookmarks(exact:"trunk"))"#;
     let _ = jj(Some(path), &["new", "latest(trunk() ~ root())"])
         .or_else(|_| jj(Some(path), &["new", LOCAL_TRUNK]));
-}
-
-/// Template while a phase has no known end: a spinner and a message.
-fn spinner_style() -> ProgressStyle {
-    ProgressStyle::with_template("{spinner:.cyan} {msg}").expect("static template")
-}
-
-/// Template once a phase's total is known: `prefix` names the phase and
-/// source peer, `msg` carries the unit (and byte count for git objects).
-fn counted_style() -> ProgressStyle {
-    ProgressStyle::with_template("{spinner:.cyan} {prefix} {bar:24.cyan/blue} {pos}/{len} {msg}")
-        .expect("static template")
-}
-
-/// Applies a progress frame to the bar, switching templates as phases and
-/// totals come and go.
-fn show_progress(bar: &ProgressBar, progress: &CloneProgress) {
-    let CloneProgress { peer, transfer } = progress;
-    let spin = |message: String| {
-        bar.set_style(spinner_style());
-        bar.set_message(message);
-    };
-    let counted = |total: u64| {
-        bar.set_style(counted_style());
-        bar.set_length(total);
-        bar.set_position(transfer.current);
-    };
-
-    if peer.is_empty() {
-        // Seeded state before the daemon picked a source peer.
-        return spin("Contacting peers...".to_owned());
-    }
-    match transfer.phase {
-        TransferPhase::Ops => match transfer.total {
-            None => spin(format!(
-                "Pulling history from {peer}: {} operations",
-                transfer.current,
-            )),
-            Some(total) => {
-                counted(total);
-                bar.set_prefix(format!("Pulling history from {peer}"));
-                bar.set_message("operations");
-            }
-        },
-        TransferPhase::Git => match transfer.total {
-            None => spin(format!(
-                "Pulling files from {peer}: {}",
-                HumanBytes(transfer.bytes),
-            )),
-            Some(total) => {
-                counted(total);
-                bar.set_prefix(format!("Pulling files from {peer}"));
-                bar.set_message(format!("objects ({})", HumanBytes(transfer.bytes)));
-            }
-        },
-        TransferPhase::Resolve => {
-            counted(transfer.total.unwrap_or_default());
-            bar.set_prefix("Resolving files");
-            bar.set_message("objects");
-        }
-        TransferPhase::Apply => spin("Writing the repo...".to_owned()),
-        TransferPhase::Index => {
-            spin("Indexing commits...".to_owned());
-        }
-    }
 }

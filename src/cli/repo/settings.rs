@@ -1,4 +1,4 @@
-//! Settings flags of `repo add` and `repo clone`, written to jj config.
+//! Settings flags of `repo add`, `clone` and `import`, written to jj config.
 //!
 //! The daemon reads a workspace's settings once, when it starts keeping
 //! it fresh, so they are written before it can: repo config before the

@@ -304,9 +304,20 @@ impl MeshState {
                 !self.repos.contains_key(id),
                 "a repo named {name} already exists"
             );
+            let quoted = shell_words::quote(name);
+            let clone = format!("Clone it with `jj-mesh clone {quoted}`");
+            let hint = if self.machine.server {
+                clone
+            } else {
+                let path = shell_words::quote(&path.to_string_lossy()).into_owned();
+                format!(
+                    "{clone}, or if this is a copy of it, import it with `jj-mesh import \
+                     {quoted} {path}`"
+                )
+            };
             return Err(hinted(
                 format!("a repo named {name} already exists in the mesh"),
-                format!("Clone it with `jj-mesh clone {name}`"),
+                hint,
             ));
         }
         self.validate_new_path(path)

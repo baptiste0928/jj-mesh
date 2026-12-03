@@ -29,7 +29,7 @@ pub(super) fn registered_repos() -> Vec<CompletionCandidate> {
     names.into_iter().map(CompletionCandidate::new).collect()
 }
 
-/// The names of the repos in the mesh (`repo clone`, `repo remove`).
+/// The names of the repos in the mesh, for `repo clone`, `import`, `remove`.
 pub(super) fn mesh_repos() -> Vec<CompletionCandidate> {
     state()
         .repo_names()

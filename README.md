@@ -100,7 +100,7 @@ From there, the daemon keeps both copies in sync. Each machine gets a workspace 
 which you can see and edit from anywhere in the mesh.
 
 You can add more workspaces on any machine with `jj workspace add` as usual, as long as their names
-are unique across the mesh.
+are unique across the mesh. Existing clones can be added with `jj-mesh import <name>` as well.
 
 `jj-mesh status` shows the state of the mesh, `jj-mesh logs` the recent activity of the daemon, and
 `jj-mesh help` lists the available commands.
