@@ -502,7 +502,7 @@ impl RepoTask {
             repo,
             &self.id,
             &missing,
-            GitTransferFormat::Loose,
+            transfer::Mode::Plain(GitTransferFormat::Loose),
             transfer::ProgressSink::default(),
         );
         match fetch.await {

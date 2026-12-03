@@ -18,7 +18,7 @@ use crate::{
     },
     repo::{
         JjRepo, OpenRepo,
-        transfer::{self, FetchOutcome, ProgressSink, TransferPhase, TransferProgress},
+        transfer::{self, FetchOutcome, Mode, ProgressSink, TransferPhase, TransferProgress},
     },
 };
 
@@ -43,7 +43,7 @@ impl SyncHub {
         repo: &Arc<OpenRepo>,
         id: &RepoId,
         wants: &[OperationId],
-        format: GitTransferFormat,
+        mode: Mode,
         progress: ProgressSink<'_>,
     ) -> Result<FetchOutcome> {
         let conn = self
@@ -54,7 +54,7 @@ impl SyncHub {
             .map_err(|_| anyhow!("timed out opening the fetch stream"))??;
         let mut send = Idle::new(send, IDLE_TIMEOUT);
         let mut recv = Idle::new(recv, IDLE_TIMEOUT);
-        transfer::fetch(repo, id, wants, format, &mut send, &mut recv, progress).await
+        transfer::fetch(repo, id, wants, mode, &mut send, &mut recv, progress).await
     }
 
     /// Pulls the full state of the mesh repo `id` into the repo at
@@ -88,9 +88,9 @@ impl SyncHub {
             // A pull fetches a whole history into an empty repo: the
             // serving peer sends its object store as it is, without
             // walking it.
-            let format = GitTransferFormat::Store;
+            let mode = Mode::Plain(GitTransferFormat::Store);
             match self
-                .fetch(&peer, &repo, id, &heads, format, ProgressSink::new(&sink))
+                .fetch(&peer, &repo, id, &heads, mode, ProgressSink::new(&sink))
                 .await
             {
                 Ok(outcome) => return Ok(outcome),

@@ -31,12 +31,15 @@
 //! - [`fetch`] pulls and validates that delta, then writes it through
 //!   [`apply`], in crash-safe order.
 //! - [`mirror`] keeps the git repo's refs in line with the synced views.
+//! - [`import`] refuses fetches that would merge a repo with a history
+//!   of its own destructively.
 //!
 //! Bulk store and git work runs on blocking threads (see the `open` module
 //! docs).
 
 mod apply;
 mod fetch;
+mod import;
 pub mod mirror;
 mod pack;
 mod serve;
@@ -54,6 +57,28 @@ use super::{
     codec::{OpMeta, ViewMeta},
     open::to_gix_id,
 };
+use crate::net::fetch::GitTransferFormat;
+
+/// What a fetch transfers and publishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Publishes what arrives, with git objects asked in the format.
+    Plain(GitTransferFormat),
+    /// Publishes only a safe import of a repo with its own history.
+    ///
+    /// Asks only for the git objects the repo lacks (see [`import`]).
+    Import,
+}
+
+impl Mode {
+    /// The git format to ask the serving peer for.
+    fn format(self) -> GitTransferFormat {
+        match self {
+            Mode::Plain(format) => format,
+            Mode::Import => GitTransferFormat::Loose,
+        }
+    }
+}
 
 /// What a completed fetch did, for logging and status.
 #[derive(Debug)]

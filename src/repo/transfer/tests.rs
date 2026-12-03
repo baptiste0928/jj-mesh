@@ -842,7 +842,7 @@ async fn rejects_fetch_when_referenced_git_objects_are_missing() {
     let err = fetch_from(
         &repo,
         &[OperationId::new(vec![1; 64])],
-        GitTransferFormat::Loose,
+        Mode::Plain(GitTransferFormat::Loose),
         &mut client_tx,
         &mut client_rx,
         ProgressSink::default(),
@@ -1060,7 +1060,7 @@ async fn progress_reports_phases_and_exact_totals() {
     let outcome = fetch_from(
         &rb,
         &wants,
-        GitTransferFormat::Store,
+        Mode::Plain(GitTransferFormat::Store),
         &mut client_tx,
         &mut client_rx,
         ProgressSink::new(&sink),
@@ -1583,4 +1583,127 @@ fn closure(
     let ids =
         |ids: &[Vec<u8>]| -> Vec<CommitId> { ids.iter().cloned().map(CommitId::new).collect() };
     serve::walk_git_closure(repo, &ids(haves), &ids(wants)).unwrap()
+}
+
+/// A mesh repo `a`, and `b`, a separate jj clone of its git repo.
+///
+/// `a` has a bookmarked commit; `b` has its own op log and workspace name.
+fn import_pair(fx: &Fixture) -> (PathBuf, PathBuf, Arc<OpenRepo>, Arc<OpenRepo>) {
+    let a = fx.init_repo("a");
+    fx.jj(&a, &["bookmark", "create", "main", "-r", "@"]);
+    fx.jj(&a, &["new", "-m", "export"]);
+    fx.jj(fx.path(), &["git", "clone", "--colocate", "a", "b"]);
+    let b = fx.path().join("b");
+    fx.jj(&b, &["workspace", "rename", "machine-b"]);
+    let (ra, rb) = (open(&a), open(&b));
+    (a, b, ra, rb)
+}
+
+/// Asserts `result` refused an import mentioning `message`.
+///
+/// The op heads of `repo` must be as they were.
+async fn assert_refused(
+    result: anyhow::Result<FetchOutcome>,
+    message: &str,
+    repo: &OpenRepo,
+    heads: &[OperationId],
+) {
+    let err = result.expect_err("the import must be refused");
+    assert!(err.downcast_ref::<import::Refused>().is_some(), "{err:#}");
+    assert!(format!("{err:#}").contains(message), "{err:#}");
+    assert_eq!(repo.op_heads().await.unwrap(), heads);
+}
+
+/// Histories sharing no commit but the root are refused.
+#[tokio::test]
+async fn import_refuses_unrelated_histories() {
+    let fx = Fixture::new();
+    let a = fx.init_repo("a");
+    let b = fx.init_repo("b");
+    fx.jj(&b, &["workspace", "rename", "machine-b"]);
+    let (ra, rb) = (open(&a), open(&b));
+
+    let heads = rb.op_heads().await.unwrap();
+    let result = try_import(&rb, &ra).await;
+    assert_refused(result, "share no commit", &rb, &heads).await;
+}
+
+/// A workspace both sides created on their own is refused.
+///
+/// jj's merge would hand the local working copy over to the mesh's one.
+#[tokio::test]
+async fn import_refuses_a_workspace_created_on_both_sides() {
+    let fx = Fixture::new();
+    let (_, b, ra, rb) = import_pair(&fx);
+    fx.jj(&b, &["workspace", "rename", "default"]);
+
+    let heads = rb.op_heads().await.unwrap();
+    let result = try_import(&rb, &ra).await;
+    assert_refused(result, "default", &rb, &heads).await;
+}
+
+/// A bookmark on different commits on each side is refused until they agree.
+///
+/// The refusal leaves git untouched.
+#[tokio::test]
+async fn import_refuses_conflicting_refs_until_they_agree() {
+    let fx = Fixture::new();
+    let (a, b, ra, rb) = import_pair(&fx);
+    let a_main = move_bookmark(&fx, &a, "main", "a.txt");
+    let b_main = move_bookmark(&fx, &b, "main", "b.txt");
+
+    let heads = rb.op_heads().await.unwrap();
+    let result = try_import(&rb, &ra).await;
+    assert_refused(result, "refs/heads/main", &rb, &heads).await;
+    assert_eq!(git_rev(&b, "refs/heads/main"), b_main);
+
+    fx.jj(&b, &["bookmark", "delete", "main"]);
+    fx.jj(&b, &["status"]);
+    try_import(&rb, &ra).await.unwrap();
+    fx.jj(&b, &["status"]);
+    assert_eq!(git_rev(&b, "refs/heads/main"), a_main);
+}
+
+/// A forgotten clone imports back, unless the mesh forgot its workspace.
+///
+/// Its workspace shares the mesh's history.
+#[tokio::test]
+async fn import_takes_back_a_forgotten_clone_unless_its_workspace_is_gone() {
+    let fx = Fixture::new();
+    let (a, b, ra, _) = settled_colocated_pair(&fx).await;
+    fx.commit_file(&a, "a.txt", "work on a");
+    fx.commit_file(&b, "b.txt", "work on b");
+    let [kept, gone] = ["kept", "gone"].map(|name| {
+        let dir = fx.path().join(name);
+        fork(&b, &dir);
+        (open(&dir), dir)
+    });
+
+    try_import(&kept.0, &ra).await.unwrap();
+    fx.jj(&kept.1, &["status"]);
+    let log = fx.jj_output(&kept.1, &["log", "-r", "all()", "-T", "description"]);
+    assert!(
+        log.contains("work on a") && log.contains("work on b"),
+        "{log}"
+    );
+
+    fx.jj(&a, &["workspace", "forget", "machine-b"]);
+    let heads = gone.0.op_heads().await.unwrap();
+    let result = try_import(&gone.0, &ra).await;
+    assert_refused(result, "machine-b", &gone.0, &heads).await;
+}
+
+/// A ref the mesh already holds conflicted does not refuse an import.
+#[tokio::test]
+async fn import_accepts_a_conflict_the_mesh_already_holds() {
+    let fx = Fixture::new();
+    let (a, b, ra, rb) = settled_colocated_pair(&fx).await;
+    move_bookmark(&fx, &a, "main", "a.txt");
+    move_bookmark(&fx, &b, "main", "b.txt");
+    sync_missing(&ra, &rb).await;
+
+    fx.jj(fx.path(), &["git", "clone", "--colocate", "a", "c"]);
+    let c = fx.path().join("c");
+    fx.jj(&c, &["workspace", "rename", "machine-c"]);
+    try_import(&open(&c), &ra).await.unwrap();
 }

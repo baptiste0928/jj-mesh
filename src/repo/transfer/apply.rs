@@ -18,7 +18,7 @@ use jj_lib::{backend::CommitId, op_store::OperationId};
 use pollster::FutureExt as _;
 use tracing::debug;
 
-use super::{OpBatch, mirror};
+use super::{Mode, OpBatch, mirror};
 use crate::repo::{OpenRepo, codec::OpMeta};
 
 /// Walk budget for [`superseded_by`]: stopping early is safe (unwalked
@@ -102,7 +102,7 @@ pub(super) fn stage(
 /// Publishes a staged batch: the git ref mirror, then the op head
 /// publication that makes everything visible to jj. Runs on a blocking
 /// thread.
-pub(super) fn publish(repo: &Arc<OpenRepo>, staged: &Staged) -> Result<()> {
+pub(super) fn publish(repo: &Arc<OpenRepo>, staged: &Staged, mode: Mode) -> Result<()> {
     let Staged { to_publish, ops } = staged;
     if to_publish.is_empty() {
         return Ok(());
@@ -115,7 +115,7 @@ pub(super) fn publish(repo: &Arc<OpenRepo>, staged: &Staged) -> Result<()> {
     let _lock = (!repo.owns_git_refs())
         .then(|| repo.lock_git_import_export())
         .transpose()?;
-    mirror::run(repo, to_publish)?;
+    mirror::run(repo, to_publish, mode)?;
     fail::fail_point!("publish.after_mirror", |_| Err(anyhow!(
         "crash point publish.after_mirror"
     )));

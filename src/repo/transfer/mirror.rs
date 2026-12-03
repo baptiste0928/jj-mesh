@@ -57,10 +57,10 @@ use jj_lib::{
 use pollster::FutureExt as _;
 use tracing::warn;
 
-use super::to_gix_id;
+use super::{Mode, to_gix_id};
 use crate::repo::OpenRepo;
 
-type GitRefs = BTreeMap<GitRefNameBuf, RefTarget>;
+pub(super) type GitRefs = BTreeMap<GitRefNameBuf, RefTarget>;
 
 /// A ref's value in git: its commit, `None` when the ref is missing.
 type GitValue = Option<CommitId>;
@@ -68,12 +68,19 @@ type GitValue = Option<CommitId>;
 /// The ref namespaces jj imports; [`is_imported`] narrows them further.
 const NAMESPACES: [&str; 3] = ["refs/heads/", "refs/remotes/", "refs/tags/"];
 
-/// Mirrors what publishing `to_publish` (each want with the local heads
-/// it supersedes) changes in jj's merged git refs. The heads are re-read
-/// here, not taken from the fetch's snapshot: an operation the user ran
-/// during the transfer keeps its refs. A ref whose swap fails is logged
-/// and left to jj's import.
-pub(super) fn run(repo: &OpenRepo, to_publish: &[(OperationId, Vec<OperationId>)]) -> Result<()> {
+/// Mirrors in git what publishing `to_publish` changes in jj's merged refs.
+///
+/// `to_publish` pairs each want with the local heads it supersedes. The
+/// heads are re-read here, not taken from the fetch's snapshot: an
+/// operation the user ran during the transfer keeps its refs. A ref whose
+/// swap fails is logged and left to jj's import. An import is refused
+/// before any ref moves when the merge conflicts refs (see
+/// [`super::import::check_refs`]).
+pub(super) fn run(
+    repo: &OpenRepo,
+    to_publish: &[(OperationId, Vec<OperationId>)],
+    mode: Mode,
+) -> Result<()> {
     let heads = repo.op_heads().block_on()?;
     let superseded: HashSet<&OperationId> = to_publish.iter().flat_map(|(_, s)| s).collect();
     let after: Vec<OperationId> = heads
@@ -88,6 +95,10 @@ pub(super) fn run(repo: &OpenRepo, to_publish: &[(OperationId, Vec<OperationId>)
     let merger = Merger::new(repo, heads.iter().chain(&after))?;
     let after = merger.merged_refs(&after)?;
     let before = merger.merged_refs(&heads)?;
+    if mode == Mode::Import {
+        let wants: Vec<OperationId> = to_publish.iter().map(|(want, _)| want.clone()).collect();
+        super::import::check_refs(&after, &before, &merger.merged_refs(&wants)?)?;
+    }
     swap(repo, &before, &after)
 }
 
@@ -188,7 +199,7 @@ fn view_refs(op: &Operation) -> Result<GitRefs> {
 }
 
 /// Whether jj's import records the ref in `git_refs`.
-fn is_imported(name: &GitRefName) -> bool {
+pub(super) fn is_imported(name: &GitRefName) -> bool {
     !name.as_str().starts_with(RESERVED_REMOTE_REF_NAMESPACE) && parse_git_ref(name).is_some()
 }
 
@@ -226,7 +237,7 @@ fn stored_refs(repo: &OpenRepo, hint: &GitRefs) -> Result<GitRefs> {
 }
 
 /// The ref's target in a view, absent when unlisted.
-fn target<'a>(refs: &'a GitRefs, name: &GitRefName) -> &'a RefTarget {
+pub(super) fn target<'a>(refs: &'a GitRefs, name: &GitRefName) -> &'a RefTarget {
     refs.get(name).flatten()
 }
 

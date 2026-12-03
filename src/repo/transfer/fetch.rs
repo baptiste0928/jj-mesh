@@ -21,8 +21,8 @@ use tokio::{
 };
 
 use super::{
-    FetchOutcome, OpBatch, ProgressSink, StoredOp, StoredView, TransferPhase, TransferProgress,
-    apply, pack, to_gix_id,
+    FetchOutcome, Mode, OpBatch, ProgressSink, StoredOp, StoredView, TransferPhase,
+    TransferProgress, apply, import, pack, to_gix_id,
 };
 use crate::{
     config::{RepoId, sanitize},
@@ -57,16 +57,18 @@ const MAX_GIT_HAVES: usize = 4096;
 /// the stream ended and only local indexing remains.
 const INGEST_SAMPLE_INTERVAL: Duration = Duration::from_millis(200);
 
-/// Fetches the given op heads from a peer over the stream pair and applies
-/// them locally in crash-safe order. `format` asks how git objects travel
-/// (clones ask for the store, incremental syncs for loose objects, see
-/// [`GitTransferFormat`]); `progress` receives live counters as the phases
+/// Fetches op heads from a peer and applies them in crash-safe order.
+///
+/// The heads travel over the stream pair. `mode` asks how git objects
+/// travel (clones ask for the store, incremental syncs for loose objects,
+/// see [`GitTransferFormat`]) and whether to check an import (see
+/// [`super::import`]); `progress` receives live counters as the phases
 /// advance. Callers bound stalls on the streams (see [`crate::net::idle`]).
 pub async fn fetch(
     repo: &Arc<OpenRepo>,
     target: &RepoId,
     wants: &[OperationId],
-    format: GitTransferFormat,
+    mode: Mode,
     send: &mut (impl AsyncWrite + Unpin),
     recv: &mut (impl AsyncRead + Unpin),
     progress: ProgressSink<'_>,
@@ -95,7 +97,7 @@ pub async fn fetch(
     let git_request = GitRequest {
         wants: missing.iter().map(|id| id.as_bytes().to_vec()).collect(),
         haves: git_haves.iter().map(|id| id.as_bytes().to_vec()).collect(),
-        format,
+        format: mode.format(),
     };
     write_message(send, &git_request, MAX_FRAME_SIZE).await?;
     // The keep guards hold received packs against git GC until the stage
@@ -133,9 +135,11 @@ pub async fn fetch(
     {
         let repo = repo.clone();
         let wants = wants.to_vec();
-        crate::spawn_blocking(move || apply_batch(&repo, &batch, &wants, &local_heads, &to_index))
-            .await
-            .context("apply task failed")??;
+        crate::spawn_blocking(move || {
+            apply_batch(&repo, &batch, &wants, &local_heads, &to_index, mode)
+        })
+        .await
+        .context("apply task failed")??;
     }
     // The stage's keep refs now protect the packs' commits.
     drop(pack_keeps);
@@ -146,23 +150,30 @@ pub async fn fetch(
     })
 }
 
-/// Stages, indexes and publishes a fetched batch (see [`apply`]). Blocking.
+/// Stages, checks an import, indexes and publishes a fetched batch.
+///
+/// Blocking. See [`apply`].
 fn apply_batch(
     repo: &Arc<OpenRepo>,
     batch: &OpBatch,
     wants: &[OperationId],
     local_heads: &[OperationId],
     to_index: &[OperationId],
+    mode: Mode,
 ) -> Result<()> {
     fail::fail_point!("fetch.before_stage", |_| Err(anyhow!(
         "crash point fetch.before_stage"
     )));
     let staged = apply::stage(repo, batch, wants, local_heads)?;
     repo.build_commit_indexes(to_index);
+    if mode == Mode::Import {
+        // Re-read: a jj command may have run during the transfer.
+        import::check_histories(repo, &repo.op_heads().block_on()?, wants)?;
+    }
     fail::fail_point!("fetch.after_index", |_| Err(anyhow!(
         "crash point fetch.after_index"
     )));
-    apply::publish(repo, &staged)
+    apply::publish(repo, &staged, mode)
 }
 
 /// Fails the fetch when any of the `requested` commits is still absent

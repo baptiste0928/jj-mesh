@@ -26,7 +26,7 @@ use crate::{
     },
     repo::{
         JjRepo, OpenRepo,
-        transfer::{ProgressSink, fetch, mirror, serve},
+        transfer::{Mode, ProgressSink, fetch, mirror, serve},
     },
 };
 pub use crate::{net::fetch::GitTransferFormat, repo::transfer::FetchOutcome};
@@ -227,6 +227,24 @@ pub async fn try_sync(
     wants: &[OperationId],
     format: GitTransferFormat,
 ) -> Result<FetchOutcome> {
+    try_fetch(fetcher, server, wants, Mode::Plain(format)).await
+}
+
+/// Imports the heads `fetcher` lacks from `server`, returning fetch errors.
+pub async fn try_import(fetcher: &Arc<OpenRepo>, server: &Arc<OpenRepo>) -> Result<FetchOutcome> {
+    let wants = fetcher.missing_heads(&server.op_heads().await?)?;
+    try_fetch(fetcher, server, &wants, Mode::Import).await
+}
+
+/// Fetches `wants` from `server` into `fetcher`, returning fetch errors.
+///
+/// Runs over an in-memory stream pair.
+async fn try_fetch(
+    fetcher: &Arc<OpenRepo>,
+    server: &Arc<OpenRepo>,
+    wants: &[OperationId],
+    mode: Mode,
+) -> Result<FetchOutcome> {
     let (client, remote) = tokio::io::duplex(1 << 20);
     let (mut client_rx, mut client_tx) = tokio::io::split(client);
     let (mut server_rx, mut server_tx) = tokio::io::split(remote);
@@ -240,7 +258,7 @@ pub async fn try_sync(
     let outcome = fetch_from(
         fetcher,
         wants,
-        format,
+        mode,
         &mut client_tx,
         &mut client_rx,
         ProgressSink::default(),
@@ -259,7 +277,7 @@ pub async fn try_sync(
 pub async fn fetch_from(
     fetcher: &Arc<OpenRepo>,
     wants: &[OperationId],
-    format: GitTransferFormat,
+    mode: Mode,
     send: &mut (impl AsyncWrite + Unpin),
     recv: &mut (impl AsyncRead + Unpin),
     progress: ProgressSink<'_>,
@@ -268,7 +286,7 @@ pub async fn fetch_from(
         fetcher,
         &crate::config::RepoId::generate(),
         wants,
-        format,
+        mode,
         &mut Idle::new(send, IDLE_TIMEOUT),
         &mut Idle::new(recv, IDLE_TIMEOUT),
         progress,
