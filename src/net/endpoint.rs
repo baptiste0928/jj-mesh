@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use iroh::{
-    Endpoint,
+    Endpoint, RelayProtocolVersion,
     endpoint::{QuicTransportConfig, presets},
     tls::CaTlsConfig,
 };
@@ -25,7 +25,8 @@ const CONNECTION_WINDOW: u32 = STREAM_WINDOW + (4 << 20);
 #[derive(Debug, Clone, Default)]
 pub enum EndpointOptions {
     /// The n0 defaults: public relays with pkarr/DNS discovery, verifying
-    /// their TLS certificates against the system CA store.
+    /// their TLS certificates against the system CA store. Relays must speak
+    /// protocol v3, whose handshake can't be replayed to another relay.
     #[default]
     Production,
     /// Hermetic mode for tests: no relays, no external discovery. The bound
@@ -61,6 +62,7 @@ pub async fn bind_endpoint(
         EndpointOptions::Production => {
             let endpoint = Endpoint::builder(presets::N0)
                 .ca_tls_config(CaTlsConfig::system())
+                .min_relay_protocol_version(RelayProtocolVersion::V3)
                 .secret_key(key.secret().clone())
                 .alpns(alpns)
                 .transport_config(transport())
