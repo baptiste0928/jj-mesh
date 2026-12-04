@@ -8,8 +8,12 @@
 //! - [`check_histories`], once the incoming heads are staged and indexed:
 //!   - a workspace both sides created on their own, or one the mesh
 //!     forgot, would take over or drop the local working copy;
+//!   - a workspace forgotten here that the mesh still uses would drop the
+//!     working copy of another machine;
 //!   - histories sharing no commit but the root would spread a wrong repo
 //!     across the mesh for good.
+//!
+//!   [`check_held`] runs them against the mesh heads the repo already holds.
 //! - [`check_refs`], from the mirror (see [`super::mirror`]): a git ref the
 //!   merge conflicts is written as one side, which colocated imports
 //!   resolve to, abandoning the other side's commits.
@@ -40,6 +44,14 @@ impl fmt::Display for Refused {
     }
 }
 
+/// Refuses an import against the mesh `heads` the repo already holds.
+///
+/// A fetch checks only the heads it brings, yet registering the repo
+/// publishes its own ops over the held ones too.
+pub fn check_held(repo: &OpenRepo, heads: &[OperationId]) -> Result<()> {
+    check_histories(repo, &repo.op_heads().block_on()?, heads)
+}
+
 /// Refuses an import when a workspace would clash, or histories are unrelated.
 ///
 /// The import brings the `incoming` heads into a repo at the `local` ones.
@@ -60,27 +72,47 @@ pub(super) fn check_histories(
     Ok(())
 }
 
-/// Refuses local workspaces created on both sides, or forgotten on the mesh.
+/// Refuses workspaces created on both sides, or forgotten on either side.
 ///
-/// Such a workspace is present on one side only of the closest common
-/// ancestors `base` and the `incoming` ops.
+/// Compared with the closest common ancestors `base`:
+/// - a local workspace present on one side only was created on both sides,
+///   or forgotten on the mesh: the merge would take over or drop it;
+/// - a mesh workspace the `local` ops forgot would, once published, drop
+///   the working copy of the machine using it.
 fn check_workspaces(local: &[Operation], base: &[Operation], incoming: &[Operation]) -> Result<()> {
-    let (base, incoming) = (workspaces(base)?, workspaces(incoming)?);
-    let clashes: Vec<String> = workspaces(local)?
-        .into_iter()
-        .filter(|name| base.contains(name) != incoming.contains(name))
+    let (local, base, incoming) = (workspaces(local)?, workspaces(base)?, workspaces(incoming)?);
+    let clashes: Vec<&str> = local
+        .iter()
+        .filter(|name| base.contains(*name) != incoming.contains(*name))
+        .map(String::as_str)
         .collect();
-    if clashes.is_empty() {
-        return Ok(());
+    if !clashes.is_empty() {
+        return Err(hinted(
+            format!(
+                "workspaces {} were created on both sides on their own, or forgotten on the mesh",
+                clashes.join(", ")
+            ),
+            "Rename them here with `jj workspace rename`",
+        )
+        .context(Refused));
     }
-    Err(hinted(
-        format!(
-            "workspaces {} were created on both sides on their own, or forgotten on the mesh",
-            clashes.join(", ")
-        ),
-        "Rename them here with `jj workspace rename`",
-    )
-    .context(Refused))
+    let forgotten: Vec<&str> = base
+        .intersection(&incoming)
+        .filter(|name| !local.contains(*name))
+        .map(String::as_str)
+        .collect();
+    if !forgotten.is_empty() {
+        return Err(hinted(
+            format!(
+                "workspaces {} were forgotten or renamed here, but the mesh still uses them",
+                forgotten.join(", ")
+            ),
+            "Undo the forget or rename here with `jj op revert`, or import with \
+             `--workspace` set to the former name",
+        )
+        .context(Refused));
+    }
+    Ok(())
 }
 
 /// Refuses ops whose view heads share no ancestor but the root commit.

@@ -63,7 +63,9 @@ enum Command {
     Clone(repo::CloneArgs),
     #[command(about = "Add a repo to the mesh (alias for `repo add`)")]
     Add(repo::AddArgs),
-    #[command(about = "Import an existing repo into a mesh repo (alias for `repo import`)")]
+    #[command(
+        about = "Import an existing repo into a mesh repo (experimental, alias for `repo import`)"
+    )]
     Import(repo::ImportArgs),
     Repo(repo::RepoArgs),
     Peer(peer::PeerArgs),

@@ -1693,6 +1693,25 @@ async fn import_takes_back_a_forgotten_clone_unless_its_workspace_is_gone() {
     assert_refused(result, "machine-b", &gone.0, &heads).await;
 }
 
+/// A copy that forgot a workspace the mesh still uses is refused.
+///
+/// Publishing the forget would drop that machine's working copy, and its
+/// colocated git HEAD would bring back the commits it was on.
+#[tokio::test]
+async fn import_refuses_a_forget_of_a_mesh_workspace() {
+    let fx = Fixture::new();
+    let (a, b, ra, _) = settled_colocated_pair(&fx).await;
+    let c = fx.path().join("c");
+    fork(&b, &c);
+    fx.jj(&c, &["workspace", "forget", "default"]);
+    fx.commit_file(&a, "a.txt", "work on a");
+
+    let rc = open(&c);
+    let heads = rc.op_heads().await.unwrap();
+    let result = try_import(&rc, &ra).await;
+    assert_refused(result, "default", &rc, &heads).await;
+}
+
 /// A ref the mesh already holds conflicted does not refuse an import.
 #[tokio::test]
 async fn import_accepts_a_conflict_the_mesh_already_holds() {

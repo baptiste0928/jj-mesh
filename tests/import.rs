@@ -132,6 +132,33 @@ async fn forgotten_clone_imports_back() {
     assert!(descriptions(&mesh, &dir_b).contains("work on a"));
 }
 
+/// A forgotten clone that forgot another machine's workspace is refused.
+///
+/// Publishing the forget would drop that machine's working copy. The clone
+/// holds every mesh op, so nothing is fetched: the refusal comes from the
+/// held heads.
+#[tokio::test]
+async fn import_refuses_a_forget_of_a_mesh_workspace() {
+    let mesh = TestMesh::new();
+    let (a, b) = mesh.connected_pair().await;
+    let (dir_a, dir_b) = add_and_clone(&mesh, &a, &b, "proj").await;
+    b.request(&Request::ForgetRepo {
+        name: "proj".to_owned(),
+    })
+    .await;
+    mesh.jj.jj(&dir_b, &["workspace", "forget", "default"]);
+
+    let heads = op_heads(&dir_b).await;
+    let err = b.import_repo("proj", &dir_b).await.unwrap_err();
+    assert!(format!("{err:#}").contains("default"), "{err:#}");
+    assert_eq!(op_heads(&dir_b).await, heads);
+    assert!(b.status().await.repos.is_empty());
+
+    mesh.jj.jj(&dir_b, &["op", "revert"]);
+    b.import_repo("proj", &dir_b).await.unwrap();
+    wait_converged(&dir_a, &dir_b).await;
+}
+
 /// A secondary workspace path imports its repo, registered at the main root.
 #[tokio::test]
 async fn import_from_a_secondary_workspace_registers_the_repo() {

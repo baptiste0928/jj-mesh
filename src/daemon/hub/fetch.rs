@@ -96,9 +96,20 @@ impl SyncHub {
                 Mode::Plain(_) => heads,
                 Mode::Import => {
                     let repo = repo.clone();
-                    let wants = crate::spawn_blocking(move || repo.missing_heads_exact(&heads))
-                        .await
-                        .context("head check task failed")??;
+                    let wants = crate::spawn_blocking(move || {
+                        let wants = repo.missing_heads_exact(&heads)?;
+                        // The fetch checks only the wants.
+                        let held: Vec<OperationId> = heads
+                            .into_iter()
+                            .filter(|head| !wants.contains(head))
+                            .collect();
+                        if !held.is_empty() {
+                            transfer::check_held(&repo, &held)?;
+                        }
+                        anyhow::Ok(wants)
+                    })
+                    .await
+                    .context("head check task failed")??;
                     if wants.is_empty() {
                         in_sync = true;
                         continue;

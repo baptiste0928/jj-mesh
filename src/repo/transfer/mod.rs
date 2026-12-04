@@ -51,7 +51,7 @@ use std::collections::HashMap;
 use jj_lib::op_store::{OperationId, ViewId};
 
 pub use fetch::fetch;
-pub use import::Refused;
+pub use import::{Refused, check_held};
 pub use serve::{refuse, serve};
 
 use super::{

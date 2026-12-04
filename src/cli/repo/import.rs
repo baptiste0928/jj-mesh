@@ -18,7 +18,7 @@ use crate::{
     hint::hinted,
 };
 
-/// Import an existing repo into a mesh repo
+/// Import an existing repo into a mesh repo (experimental)
 ///
 /// Merges the history of a jj repo with the mesh repo's, as if it were a
 /// clone of it, and keeps it in sync from then on: typically a separate
@@ -26,8 +26,8 @@ use crate::{
 /// `jj-mesh repo forget`.
 ///
 /// The import is refused when the merge would be destructive: when both
-/// copies created a workspace with the same name, or the mesh forgot a
-/// workspace this copy still has; when the histories share no commit; or
+/// copies created a workspace with the same name, or one of them forgot a
+/// workspace the other still has; when the histories share no commit; or
 /// when a bookmark, remote-tracking bookmark or tag points to different
 /// commits on each side.
 #[derive(Debug, Args)]
