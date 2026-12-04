@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Added `jj-mesh import` to import an existing clone of a mesh repo**. Both histories are merged,
   and the operation is refused when the merge would be destructive.
+- `jj-mesh` can now be installed with [Homebrew](https://github.com/baptiste0928/homebrew-tap).
 
 ### Changed
 - Peer connections now uses hybrid post-quantum key exchange (X25519MLKEM768) when possible.

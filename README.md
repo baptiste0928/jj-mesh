@@ -28,7 +28,20 @@ The daemon runs in the background on each machine:
 is unsupported. The daemon runs in the background as a user service, which `jj-mesh setup` installs
 for you (see [Usage](#usage)).
 
-You can watch this repository on GitHub to be notified of new releases.
+### With Homebrew
+
+On macOS (Apple Silicon) and Linux, install it from the
+[Homebrew tap](https://github.com/baptiste0928/homebrew-tap):
+
+```sh
+brew install baptiste0928/tap/jj-mesh
+```
+
+### With Nix
+
+For [Nix](https://nixos.org/) users, this repository is a flake exposing a
+[Home Manager module](./home-module.nix) and a [NixOS module](./nixos-module.nix). Both install
+`jj-mesh` and run the daemon as a user service. See each file for usage.
 
 ### Pre-built binaries
 
@@ -41,12 +54,6 @@ curl -fL "https://github.com/baptiste0928/jj-mesh/releases/latest/download/jj-me
 ```
 
 Make sure `~/.local/bin` is in your `PATH`, or extract the archive to another directory that is.
-
-### With Nix
-
-For [Nix](https://nixos.org/) users, this repository is a flake exposing a
-[Home Manager module](./home-module.nix) and a [NixOS module](./nixos-module.nix). Both install
-`jj-mesh` and run the daemon as a user service. See each file for usage.
 
 ### With `cargo`
 
@@ -75,6 +82,8 @@ $ jj-mesh setup jjmesh-pair-...
 
 Once they are paired, you'll see the other machine show up in `jj-mesh status`. Run `jj-mesh setup`
 again whenever you want to add another machine.
+
+After upgrades, you'll have to restart the daemon with `jj-mesh service restart`.
 
 > [!IMPORTANT]
 > `jj-mesh` is meant to be used **only across personal machines you control**. Every paired machine
