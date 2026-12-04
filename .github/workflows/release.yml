@@ -1,9 +1,70 @@
+# Publishes a release when a `v*` tag is pushed
 name: Release
-on: workflow_dispatch
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # Explicit to enable pipefail.
 
 jobs:
+  check:
+    name: Check
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check version
+        id: version
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          manifest=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [[ $version != "$manifest" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $manifest"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Extract release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The dated section, up to the next one, without leading blank lines.
+          awk -v heading="## [$VERSION] - " '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## |^\[.*\]: / { exit }
+            found
+          ' CHANGELOG.md | sed '/./,$!d' > notes.md
+          if ! grep -q . notes.md; then
+            echo "::error::CHANGELOG.md has no dated section for $VERSION"
+            exit 1
+          fi
+          { echo "## Release notes"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: notes.md
+          archive: false
+          if-no-files-found: error
+
   build:
     name: Build (${{ matrix.asset }})
+    needs: check
 
     strategy:
       matrix:
@@ -28,6 +89,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install musl
         if: runner.os == 'Linux'
@@ -45,13 +108,15 @@ jobs:
           cargo build --release --locked --target "$TARGET"
           mv "target/$TARGET/release/jj-mesh" .
 
-      - name: Attest binary
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: jj-mesh
-
       - name: Package binary
         run: tar -czf "${{ matrix.asset }}.tar.gz" jj-mesh
+
+      - name: Attest binary and archive
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            jj-mesh
+            ${{ matrix.asset }}.tar.gz
 
       - name: Upload archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -59,3 +124,116 @@ jobs:
           path: ${{ matrix.asset }}.tar.gz
           archive: false
           if-no-files-found: error
+
+  package:
+    name: Package crate
+    needs: check
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Check crate packaging
+        run: cargo publish --dry-run --locked
+
+  # Each step skips what a previous attempt already published, so failed jobs can be re-run.
+  # Re-running all jobs rebuilds the archives, which then differ from the published ones.
+  publish:
+    name: Publish
+    needs: [check, build, package]
+    runs-on: ubuntu-latest
+    environment: release
+
+    permissions:
+      contents: read
+
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          # A draft is published only once all assets are uploaded.
+          if ! draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null); then
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file dist/notes.md
+            draft=true
+          fi
+          if [[ $draft == true ]]; then
+            gh release upload "$GITHUB_REF_NAME" --clobber dist/*.tar.gz
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          fi
+
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if curl -fsS -o /dev/null -A "jj-mesh release workflow" \
+            "https://crates.io/api/v1/crates/jj-mesh/$VERSION"; then
+            echo "jj-mesh $VERSION is already published"
+          else
+            # `package` already verified the crate builds.
+            rustup toolchain install
+            cargo publish --locked --no-verify
+          fi
+
+      - name: Update Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          # The published assets must be the ones this run built.
+          gh release download "$GITHUB_REF_NAME" --dir published --pattern '*.tar.gz'
+          for asset in dist/*.tar.gz; do
+            if ! cmp -s "$asset" "published/${asset#dist/}"; then
+              echo "::error::The published ${asset#dist/} differs from this run's build"
+              exit 1
+            fi
+          done
+          sha() { sha256sum "dist/jj-mesh-$1.tar.gz" | cut -d ' ' -f 1; }
+          SHA256_DARWIN_ARM64=$(sha Darwin-arm64)
+          SHA256_LINUX_AARCH64=$(sha Linux-aarch64)
+          SHA256_LINUX_X86_64=$(sha Linux-x86_64)
+          export SHA256_DARWIN_ARM64 SHA256_LINUX_AARCH64 SHA256_LINUX_X86_64
+
+          # Committed as the author of the release commit.
+          GIT_AUTHOR_NAME=$(git log -1 --format=%an)
+          GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae)
+          export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL
+          export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+
+          gh auth setup-git
+          git clone --depth 1 https://github.com/baptiste0928/homebrew-tap tap
+          # shellcheck disable=SC2016 # Variable names for envsubst, not expansions.
+          envsubst '$VERSION $SHA256_DARWIN_ARM64 $SHA256_LINUX_AARCH64 $SHA256_LINUX_X86_64' \
+            < .github/homebrew/jj-mesh.rb.tmpl > tap/Formula/jj-mesh.rb
+          cd tap
+          git add Formula/jj-mesh.rb
+          if git diff --cached --quiet; then
+            echo "Formula is up to date"
+          else
+            git commit -m "jj-mesh: update to $VERSION"
+            git push
+          fi

@@ -1,0 +1,51 @@
+class JjMesh < Formula
+  desc "Peer-to-peer synchronization daemon for jj repositories"
+  homepage "https://github.com/baptiste0928/jj-mesh"
+  url "https://github.com/baptiste0928/jj-mesh/releases/download/v${VERSION}/jj-mesh-Darwin-arm64.tar.gz"
+  version "${VERSION}"
+  sha256 "${SHA256_DARWIN_ARM64}"
+  license "ISC"
+
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
+  on_macos do
+    depends_on arch: :arm64
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/baptiste0928/jj-mesh/releases/download/v${VERSION}/jj-mesh-Linux-aarch64.tar.gz"
+      sha256 "${SHA256_LINUX_AARCH64}"
+    end
+    on_intel do
+      url "https://github.com/baptiste0928/jj-mesh/releases/download/v${VERSION}/jj-mesh-Linux-x86_64.tar.gz"
+      sha256 "${SHA256_LINUX_X86_64}"
+    end
+  end
+
+  def install
+    bin.install "jj-mesh"
+
+    # Completion scripts call back the binary by absolute path: point them at
+    # the opt link, which survives upgrades.
+    generate_completions_from_executable(bin/"jj-mesh", shell_parameter_format: :clap)
+    inreplace [bash_completion/"jj-mesh", zsh_completion/"_jj-mesh", fish_completion/"jj-mesh.fish"],
+              bin.to_s, opt_bin.to_s
+  end
+
+  def caveats
+    <<~EOS
+      jj-mesh requires a compatible jj version, see:
+        https://github.com/baptiste0928/jj-mesh#installation
+      Run `jj-mesh setup` to install the background service, and
+      `jj-mesh service restart` after upgrading.
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/jj-mesh --version")
+  end
+end
