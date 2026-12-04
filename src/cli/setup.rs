@@ -32,7 +32,7 @@ pub struct SetupArgs {
     /// Pairing ticket printed by `jj-mesh setup` or `jj-mesh peer add`
     ticket: Option<PairTicket>,
 
-    /// Run this machine in server mode (see `jj-mesh server`)
+    /// Run this machine in server mode (experimental, see `jj-mesh server`)
     #[arg(long)]
     server: bool,
 }

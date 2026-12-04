@@ -10,7 +10,7 @@ use crate::{
     repo::JjRepo,
 };
 
-/// Manage server mode
+/// Manage server mode (experimental)
 ///
 /// A server keeps a copy of every mesh repo, without a working copy, so the
 /// whole mesh stays available from it. `jj-mesh clone` on a server adds a

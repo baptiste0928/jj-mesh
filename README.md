@@ -105,7 +105,7 @@ are unique across the mesh. Existing clones can be added with `jj-mesh import <n
 `jj-mesh status` shows the state of the mesh, `jj-mesh logs` the recent activity of the daemon, and
 `jj-mesh help` lists the available commands.
 
-### Server mode
+### Server mode (experimental)
 
 If you have an always-on machine, you can put it in server mode. It then keeps a copy of every
 repo in the mesh, without a working copy, so your repos are always available to your other
