@@ -29,14 +29,10 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use jj_lib::{
-    default_backend_factories::{
-        default_index_store_initializer, default_op_heads_store_initializer,
-        default_op_store_initializer, default_submodule_store_initializer,
-        default_workspace_store_initializer,
-    },
+    default_backend_factories::{default_store_initializers, git_backend_initializer},
     git_backend::GitBackend,
-    repo::ReadonlyRepo,
     signing_factory::signer_from_settings,
+    store_factories::StoreInitializers,
 };
 use pollster::FutureExt as _;
 
@@ -54,7 +50,7 @@ pub use self::{
 
 /// The jj release series this build accepts, as minors of `0.<minor>.<patch>`
 /// versions.
-const SUPPORTED_JJ_MINORS: std::ops::RangeInclusive<u32> = 46..=47;
+const SUPPORTED_JJ_MINORS: [u32; 3] = [46, 47, 48];
 
 /// Store backends supported by jj-mesh, as `(<store dir>, <expected type>)`
 /// pairs relative to `.jj/repo`.
@@ -110,22 +106,14 @@ impl JjRepo {
         fs::create_dir_all(&repo_dir)
             .with_context(|| format!("cannot create {}", repo_dir.display()))?;
         let settings = open::settings()?;
-        let git_settings = settings.git_backend_settings()?;
-        ReadonlyRepo::init(
-            settings,
-            &repo_dir,
-            &|_, store_path| {
-                let backend =
-                    GitBackend::init_internal(&git_settings, store_path, object_hash.kind())?;
-                Ok(Box::new(backend))
-            },
-            signer_from_settings(settings)?,
-            default_workspace_store_initializer(),
-            default_op_store_initializer(),
-            default_op_heads_store_initializer(),
-            default_index_store_initializer(),
-            default_submodule_store_initializer(),
-        )
+        let backend = git_backend_initializer(|git_settings, store_path| {
+            GitBackend::init_internal(git_settings, store_path, object_hash.kind())
+        });
+        StoreInitializers {
+            backend: &backend,
+            ..default_store_initializers()
+        }
+        .init_repo(settings, &repo_dir, signer_from_settings(settings)?)
         .block_on()
         .with_context(|| format!("cannot create a repo in {}", root.display()))?;
         Self::at(root)

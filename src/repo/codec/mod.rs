@@ -15,9 +15,14 @@ use anyhow::{Context as _, Result, bail, ensure};
 use jj_lib::{
     backend::CommitId,
     op_store::{OperationId, ViewId},
-    protos::simple_op_store as proto,
 };
 use prost::Message as _;
+
+/// Generated schema from `jj-simple-stores`. Must be up-to-date with upstream.
+#[allow(clippy::all, clippy::pedantic, reason = "generated code")]
+pub(super) mod proto {
+    include!("simple_op_store.pb.rs");
+}
 
 /// Id length of the simple op store (BLAKE2b-512), the only op store
 /// backend jj-mesh supports (checked in [`crate::repo::JjRepo`]).

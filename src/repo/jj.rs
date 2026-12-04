@@ -155,14 +155,11 @@ fn jj_version_supported(version: &str) -> bool {
     jj_series(version).is_some_and(|minor| SUPPORTED_JJ_MINORS.contains(&minor))
 }
 
-/// Human form of the supported series range (`0.45`, or `0.44-0.45`).
+/// Human form of the supported series
 pub(crate) fn supported_series() -> String {
-    let (start, end) = (SUPPORTED_JJ_MINORS.start(), SUPPORTED_JJ_MINORS.end());
-    if start == end {
-        format!("0.{start}")
-    } else {
-        format!("0.{start}-0.{end}")
-    }
+    SUPPORTED_JJ_MINORS
+        .map(|minor| format!("0.{minor}"))
+        .join(", ")
 }
 
 /// The warning a detected jj version deserves, `None` when it is

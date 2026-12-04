@@ -4,7 +4,7 @@ use std::io;
 
 use anyhow::{Result, bail};
 use clap::Args;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 use super::ui;
 use crate::{
@@ -119,7 +119,7 @@ fn is_eof(err: &anyhow::Error) -> bool {
 
 /// Prints one event: time, message, then its fields.
 fn print_entry(entry: &LogEntry) {
-    let time = Zoned::try_from(entry.time).map_or_else(
+    let time = ZonedDateTime::try_from(entry.time).map_or_else(
         |_| "?".to_owned(),
         |time| time.strftime("%b %d %H:%M:%S").to_string(),
     );

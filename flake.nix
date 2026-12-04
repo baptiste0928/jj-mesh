@@ -2,10 +2,15 @@
   description = "jj-mesh: peer-to-peer synchronization of jj repositories";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
+    };
+    jujutsu = {
+      url = "github:jj-vcs/jj/v0.48.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.rust-overlay.follows = "rust-overlay";
     };
   };
 
@@ -14,6 +19,7 @@
       self,
       nixpkgs,
       rust-overlay,
+      jujutsu,
       ...
     }:
     let
@@ -61,7 +67,7 @@
             version = (nixpkgs.lib.importTOML ./Cargo.toml).package.version;
 
             src = self;
-            cargoHash = "sha256-mxgzRN2BjjpabHJva9bcSuUYzoCMvsUHyy60/2sDe3A=";
+            cargoHash = "sha256-uJOPGbpYwZSAnDbAkUfJZOXdSGfDeQh8SYPoAMXGAlA=";
 
             doCheck = false; # Don't run tests on the flake
             dontCargoUseSystemLibs = true; # Keep vendored C libraries
@@ -98,15 +104,17 @@
               "rust-analyzer"
             ];
           };
+          # Pinned jj for tests
+          jj = jujutsu.packages.${system}.jujutsu.overrideAttrs { doCheck = false; };
         in
         {
           default = pkgs.mkShell {
             packages = with pkgs; [
               rustup
-              jujutsu
               pinact # pin github actions versions
             ];
             env.RUSTUP_TOOLCHAIN = "${toolchain}";
+            env.JJ_BIN = "${jj}/bin/jj";
           };
         }
       );

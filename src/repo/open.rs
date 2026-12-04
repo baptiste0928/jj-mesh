@@ -88,12 +88,9 @@ impl OpenRepo {
     /// Opens the stores of a validated repo.
     pub(super) fn open(repo: JjRepo) -> Result<Self> {
         let settings = settings()?;
-        let loader = RepoLoader::init_from_file_system(
-            settings,
-            &repo.repo_dir(),
-            &default_backend_factories(),
-        )
-        .with_context(|| format!("cannot open jj repo at {}", repo.root().display()))?;
+        let loader = default_backend_factories()
+            .load_repo(settings, &repo.repo_dir())
+            .with_context(|| format!("cannot open jj repo at {}", repo.root().display()))?;
 
         ensure!(
             loader.store().backend_impl::<GitBackend>().is_some(),
@@ -343,9 +340,9 @@ impl OpenRepo {
     /// Whether a commit index is already built for the operation, meaning
     /// jj loads it there instead of building it. A single stat of the
     /// default index store's op-link file; the layout is private to jj
-    /// but stable, and the exact `jj-lib` pin protects it (same spirit as
-    /// the raw op-store writes). Another index backend indexes on its own
-    /// terms and counts as built.
+    /// but stable, and the exact `jj-default-index` pin protects it (same
+    /// spirit as the raw op-store writes). Another index backend indexes on
+    /// its own terms and counts as built.
     // Async to match the sibling store queries, though the stat needs no
     // await.
     #[expect(clippy::unused_async, clippy::unused_async_trait_impl)]

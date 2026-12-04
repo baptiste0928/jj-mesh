@@ -24,7 +24,7 @@ The daemon runs in the background on each machine:
 
 ## Installation
 
-`jj-mesh` is tested on Linux and macOS, and requires **`jj` 0.46 or 0.47** to be installed. Windows
+`jj-mesh` is tested on Linux and macOS, and supports `jj` 0.46 to 0.48. Windows
 is unsupported. The daemon runs in the background as a user service, which `jj-mesh setup` installs
 for you (see [Usage](#usage)).
 

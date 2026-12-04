@@ -796,15 +796,15 @@ async fn rejects_fetch_when_referenced_git_objects_are_missing() {
         let mut compressor = PhaseCompressor::new().unwrap();
         let _request: FetchRequest = read_message(&mut server_rx, MAX_FRAME_SIZE).await.unwrap();
         // A view whose head names a commit the git phase never delivers.
-        let view = jj_lib::protos::simple_op_store::View {
+        let view = crate::repo::codec::proto::View {
             head_ids: vec![vec![0xAB; 20]],
             ..Default::default()
         }
         .encode_to_vec();
-        let op = jj_lib::protos::simple_op_store::Operation {
+        let op = crate::repo::codec::proto::Operation {
             view_id: vec![9; 64],
             parents: vec![parent.as_bytes().to_vec()],
-            metadata: Some(jj_lib::protos::simple_op_store::OperationMetadata {
+            metadata: Some(crate::repo::codec::proto::OperationMetadata {
                 description: "crafted".to_owned(),
                 hostname: "evil".to_owned(),
                 username: "evil".to_owned(),
@@ -1024,8 +1024,12 @@ async fn ancestor_rewrite_syncs_without_divergence() {
     assert!(!log.contains("divergent"), "{log}");
     assert_eq!(log.matches("change-C").count(), 1, "{log}");
 
-    // And the mesh settles: a's jj command produced nothing new to
-    // sync, so no import ops ping-pong between the machines.
+    // And the mesh settles: once b has the op a's jj command may record
+    // (a's moved git HEAD), no ops ping-pong between the machines.
+    sync_missing(&rb, &ra).await;
+    fx.jj(&b, &["log"]);
+    assert!(!sync_missing(&ra, &rb).await, "unexpected op churn on b");
+    fx.jj(&a, &["log"]);
     assert!(!sync_missing(&rb, &ra).await, "unexpected op churn on a");
 }
 

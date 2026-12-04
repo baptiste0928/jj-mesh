@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Added `jj-mesh import` to import an existing clone of a mesh repo**. Both histories are merged,
   and the operation is refused when the merge would be destructive.
+- Added `jj` 0.48 to the supported versions. `jj` 0.46 and 0.47 are still supported.
 - `jj-mesh` can now be installed with [Homebrew](https://github.com/baptiste0928/homebrew-tap).
 
 ### Changed

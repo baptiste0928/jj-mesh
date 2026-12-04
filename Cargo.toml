@@ -13,6 +13,13 @@ edition = "2024"
 include = ["/src", "/build.rs", "/CHANGELOG.md", "/LICENSE"]
 
 [dependencies]
+# Exact pins of jj libs, since we depend on internal formats
+jj-lib = "=0.48.0"
+jj-default-index = "=0.48.0"
+jj-git-backend = "=0.48.0"
+jj-local-working-copy = "=0.48.0"
+jj-simple-stores = "=0.48.0"
+
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive", "wrap_help"] }
 clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
@@ -28,8 +35,7 @@ gix-pack = "0.77.0"
 indicatif = "0.18.6"
 ignore = "0.4"
 iroh = { version = "1.6.0", default-features = false, features = ["fast-apple-datapath", "platform-verifier", "portmapper", "tls-aws-lc-rs"] }
-jiff = "0.2.46"
-jj-lib = "=0.47.1" # Exact pin since jj's on-disk formats are internal and may change between releases
+jiff = "1.1.0"
 mimalloc = "0.1.52"
 notify = "9.0.0"
 pollster = "1.0.3"

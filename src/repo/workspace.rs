@@ -27,7 +27,6 @@ use jj_lib::{
     op_store::OperationId,
     protos,
     ref_name::{WorkspaceName, WorkspaceNameBuf},
-    repo::RepoLoader,
     settings::UserSettings,
 };
 use pollster::FutureExt as _;
@@ -130,14 +129,14 @@ impl Workspace {
     }
 
     /// What the working copy was last updated to, read from its checkout
-    /// file (a single small read; the exact `jj-lib` pin protects the
-    /// format). Read without the working-copy lock: jj replaces the file
-    /// atomically, and a jj command racing this read only makes the
-    /// staleness check it feeds conservative.
+    /// file (a single small read; the exact `jj-local-working-copy` pin
+    /// protects the format). Read without the working-copy lock: jj
+    /// replaces the file atomically, and a jj command racing this read only
+    /// makes the staleness check it feeds conservative.
     pub fn checkout(&self) -> Result<Checkout> {
         let path = self.root.join(".jj").join("working_copy").join("checkout");
         let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let checkout = protos::local_working_copy::Checkout::decode(&*bytes)
+        let checkout = jj_local_working_copy::protos::local_working_copy::Checkout::decode(&*bytes)
             .with_context(|| format!("cannot decode {}", path.display()))?;
         Ok(Checkout {
             // An empty name is jj's legacy form of `default`.
@@ -320,10 +319,10 @@ impl JjRepo {
         let settings = UserSettings::from_config_and_home_dir(config, None)?;
 
         let repo_dir = self.repo_dir();
-        let repo =
-            RepoLoader::init_from_file_system(&settings, &repo_dir, &default_backend_factories())?
-                .load_at_head(None)
-                .block_on()?;
+        let repo = default_backend_factories()
+            .load_repo(&settings, &repo_dir)?
+            .load_at_head(None)
+            .block_on()?;
         let names = repo.view().wc_commit_ids();
         ensure!(
             !names.contains_key(WorkspaceName::new(name)),
