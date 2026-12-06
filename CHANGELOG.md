@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-06
+
 ### Added
 - **Added `jj-mesh import` to import an existing clone of a mesh repo**. Both histories are merged,
   and the operation is refused when the merge would be destructive.
@@ -113,7 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial version of `jj-mesh`.
 
-[unreleased]: https://github.com/baptiste0928/jj-mesh/compare/v0.3.1...HEAD
+[unreleased]: https://github.com/baptiste0928/jj-mesh/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/baptiste0928/jj-mesh/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/baptiste0928/jj-mesh/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/baptiste0928/jj-mesh/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/baptiste0928/jj-mesh/compare/v0.1.1...v0.2.0
